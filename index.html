@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Circuit Protocol — Local Analytics</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#17223a;--line:#263550;--text:#e8eef9;--muted:#94a3bb;--accent:#70d6b3;--blue:#80aaff;--red:#ff8b8b}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% -10%,#1b3150 0,transparent 42%),var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+.wrap{max-width:1440px;margin:auto;padding:28px 24px 50px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:24px}
+h1{font-size:25px;letter-spacing:-.5px;margin:0 0 5px}.sub{color:var(--muted)}.status{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin-top:8px}.dot{width:8px;height:8px;border-radius:50%;background:#64748b}.dot.ok{background:var(--accent);box-shadow:0 0 12px #70d6b366}.dot.bad{background:var(--red)}
+.controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.controls label{color:var(--muted);font-size:12px}.control-area {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.api-controls {
+    justify-content: flex-end;
+}
+select,input,button{background:#111b2e;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font:inherit}
+button{cursor:pointer;background:#1b3150;border-color:#345071}button:hover{background:#254166}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:18px 0}
+.card,.panel{background:linear-gradient(145deg,#141e33,#10182a);border:1px solid var(--line);border-radius:13px}
+.card{padding:17px 18px;min-height:108px}.klabel{color:var(--muted);font-size:12px}.kvalue{font-size:23px;font-weight:650;letter-spacing:-.4px;margin-top:9px;overflow-wrap:anywhere}.kfoot{font-size:11px;color:#74849d;margin-top:3px}
+.panel{padding:18px;margin-top:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:12px}.panel h2{font-size:15px;margin:0}.charttools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chartwrap{height:330px;position:relative}canvas{width:100%;height:100%;display:block}
+.chartnote{color:var(--muted);font-size:11px;margin-top:7px}.lower{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:15px}
+.tablewrap{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}th,td{text-align:right;padding:9px 10px;border-bottom:1px solid #22304a}th{color:var(--muted);font-weight:550;position:sticky;top:0;background:#121b2d}th:first-child,td:first-child{text-align:left}
+.annlist{display:flex;flex-direction:column;gap:9px;max-height:350px;overflow:auto}.ann{padding:10px 11px;background:#111b2e;border:1px solid #22304a;border-radius:8px}.annid{font:11px ui-monospace,monospace;color:var(--blue);overflow-wrap:anywhere}.annmeta{color:var(--muted);font-size:11px;margin-top:4px}
+.empty{color:var(--muted);padding:22px;text-align:center}.error{color:var(--red);font-size:12px;margin-top:8px;max-width:460px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lower{grid-template-columns:1fr}.top{flex-direction:column}}
+@media(max-width:520px){.wrap{padding:20px 13px}.grid{gap:9px}.card{padding:13px;min-height:94px}.kvalue{font-size:18px}.chartwrap{height:260px}.panel{padding:13px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Circuit Protocol Analytics</h1>
+      <div class="sub">Data from the Circuit Analytics API</div>
+      <div class="status"><span id="dot" class="dot"></span><span id="status">Waiting for API…</span><span id="updated"></span></div>
+      <div id="error" class="error"></div>
+    </div>
+    <div class="control-area">
+        <div class="controls">
+            <label for="startDate">From</label>
+            <input type="date" id="startDate">
+
+            <label for="endDate">To</label>
+            <input type="date" id="endDate">
+
+            <label for="sampleInterval">Sampling interval</label>
+            <select id="sampleInterval">
+                <option value="1h">1 hour</option>
+                <option value="1d" selected>1 day</option>
+            </select>
+
+            <button id="reload">Refresh</button>
+        </div>
+
+        <div class="controls api-controls">
+            <label for="api">API source</label>
+            <select id="api">
+                <option value="http://localhost:8080">Localhost</option>
+                <option value="https://api.circuitdao.com" selected>Circuit API</option>
+            </select>
+        </div>
+    </div>
+  </header>
+
+  <section class="grid">
+    <div class="card"><div class="klabel">Statistics buckets</div><div class="kvalue" id="k-points">—</div><div class="kfoot">Returned by selected period</div></div>
+    <div class="card">
+        <div class="klabel">Statutes XCH Price in USD</div>
+        <div class="kvalue" id="statutesPrice">—</div>
+        <div class="kfoot" id="priceUpdated">Updated: —</div>
+    </div>
+  <div class="card">
+        <div class="klabel">Savings Interest Rate</div>
+        <div class="kvalue" id="interestRate">—</div>
+        <div class="kfoot" id="interestDf">Interest DF: —</div>
+    </div>
+
+    <div class="card">
+        <div class="klabel">Stability Fee</div>
+        <div class="kvalue" id="stabilityFee">—</div>
+        <div class="kfoot" id="stabilityDf">Stability Fee DF: —</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panelhead">
+      <h2>Historical series</h2>
+      <div class="charttools"><label for="metric">Metric</label><select id="metric"></select></div>
+    </div>
+    <div class="chartwrap"><canvas id="chart"></canvas></div>
+    <div class="chartnote" id="chartnote">Select valid dates to plot its values over time.</div>
+  </section>
+
+  <div class="lower">
+    <section class="panel">
+      <div class="panelhead"><h2>Recent statistics</h2><span class="sub" id="tablecount"></span></div>
+      <div class="tablewrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+    </section>
+    <section class="panel">
+      <div class="panelhead"><h2>Approved announcers</h2><span class="sub" id="anncount"></span></div>
+      <div class="annlist" id="announcers"><div class="empty">No announcer records returned.</div></div>
+    </section>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let rows=[], announcers={};
+
+const API = {
+    baseUrl: () => $("api").value.trim().replace(/\/+$/, ""),
+
+    statsUrl: () => {
+        const base = API.baseUrl();
+
+        if (!base) {
+            throw new Error("API URL is empty.");
+        }
+
+        const start = $("startDate").value;
+        const end = $("endDate").value;
+
+        if (!start || !end) {
+            throw new Error("Select both a start date and an end date.");
+        }
+
+        if (start > end) {
+            throw new Error("Start date must be before end date.");
+        }
+
+        const url = new URL(`${base}/protocol/stats`);
+
+        url.searchParams.set("start_date", `${start}T00:00:00Z`);
+        url.searchParams.set("end_date", `${end}T23:59:59Z`);
+        url.searchParams.set(
+            "sample_interval",
+            $("sampleInterval").value
+        );
+
+        return url;
+    }
+};
+
+const preferred = ["statutes_price","current_stability_fee_df","current_interest_rate_df","cumulative_stability_fee_df","cumulative_interest_rate_df","collateral_deposited","collateral_withdrawn","byc_borrowed","byc_repaid","fees_incurred","fees_paid","interest_paid","treasury_balance_delta","discounted_savings_balance_delta"];
+const labels = {
+ statutes_price:"Statutes price",current_stability_fee_df:"Current stability fee",
+ current_interest_rate_df:"Current interest rate",cumulative_stability_fee_df:"Cumulative stability fee",
+ cumulative_interest_rate_df:"Cumulative interest rate",collateral_deposited:"Collateral deposited",
+ collateral_withdrawn:"Collateral withdrawn",collateral_sold:"Collateral sold",byc_borrowed:"BYC borrowed",
+ byc_repaid:"BYC repaid",fees_incurred:"Fees incurred",fees_paid:"Fees paid",interest_paid:"Interest paid",
+ principal_incurred:"Principal incurred",principal_paid:"Principal paid",byc_deposited:"BYC deposited",
+ byc_withdrawn:"BYC withdrawn",treasury_balance_delta:"Treasury balance change",
+ discounted_savings_balance_delta:"Discounted savings balance change"
+};
+const nice = k => labels[k] || k.replaceAll("_"," ").replace(/\b\w/g,c=>c.toUpperCase());
+// Conversion factors for individual API metrics
+const metricScales = {
+    accrued_interest: 1000,
+    accrued_interest_alltime: 1000,
+    accrued_sf: 1000,
+    accrued_sf_alltime: 1000,
+    byc_in_circulation: 1000,
+    statutes_price: 100,
+    bad_debt: 1000,
+    bad_debt_principal: 1000,
+    fees_received: 1000,
+    interest_paid: 100,
+    savings_balance: 1000,
+    collateral: 1000000000000,
+    collateral_deposited: 1000000000000,
+    collateral_withdrawn: 1000000000000,
+    collateral_usd: 1,
+    collateral_ratio: 1000,
+    byc_borrowed: 1000,
+    byc_repaid: 1000,
+    fees_paid: 1000000,
+    debt: 1000,
+    debt_repaid: 1000,
+    debt_in_liquidation: 1000,
+    profit: 1000,
+    projected_cost: 1000,
+    projected_profit: 1000,
+    projected_revenue: 1000,
+    treasury_balance: 1000,
+    savings_balance: 1000
+};
+
+async function fetchStatutes() {
+    const response = await fetch(`https://api.circuitdao.com/statutes`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({}),
+        cache: "no-store"
+    });
+
+    if (!response.ok) {
+        throw new Error(`Statutes API returned HTTP ${response.status}`);
+    }
+
+    return response.json();
+}
+
+const annualRate = df =>
+    (Math.pow(Number(df) / 1e10, 525600) - 1) * 100;
+
+async function loadRates() {
+    try {
+        const statutes = await fetchStatutes();
+        const implemented = statutes.implemented_statutes;
+
+        const interestDf = Number(implemented.INTEREST_DF);
+        const stabilityDf = Number(implemented.STABILITY_FEE_DF);
+
+        if (!Number.isFinite(interestDf) ||
+            !Number.isFinite(stabilityDf)) {
+            throw new Error("Rate data missing");
+        }
+
+        $("interestRate").textContent =
+            `${annualRate(interestDf).toFixed(2)}%`;
+
+        $("stabilityFee").textContent =
+            `${annualRate(stabilityDf).toFixed(2)}%`;
+
+        $("interestDf").textContent =
+            `Interest DF: ${interestDf.toLocaleString()}`;
+
+        $("stabilityDf").textContent =
+            `Stability Fee DF: ${stabilityDf.toLocaleString()}`;
+        const priceInfo = statutes.price_info;
+
+        if (Array.isArray(priceInfo) && priceInfo.length >= 2) {
+            const price = Number(priceInfo[0]) / 100;
+            const timestamp = Number(priceInfo[1]);
+
+            $("statutesPrice").textContent =
+                `$${price.toFixed(2)}`;
+
+            $("priceUpdated").textContent =
+                `Updated: ${new Date(timestamp * 1000).toLocaleString()}`;
+        } else {
+            $("statutesPrice").textContent = "Unavailable";
+            $("priceUpdated").textContent = "Price information missing";
+        }
+
+    } catch (error) {
+        console.error("Failed to load rates:", error);
+
+        $("interestRate").textContent = "Unavailable";
+        $("stabilityFee").textContent = "Unavailable";
+        $("statutesPrice").textContent = "Unavailable";
+
+        $("interestDf").textContent = error.message;
+        $("stabilityDf").textContent = "";
+        $("priceUpdated").textContent = "";
+    }
+}
+
+const convertValue = (key, value) => {
+    const n = Number(value);
+
+    if (!Number.isFinite(n)) return null;
+
+    const scale = metricScales[key] ?? 1;
+
+    return n / scale;
+};
+
+const number = (key, value) => {
+    const converted = convertValue(key, value);
+
+    return converted === null
+        ? "—"
+        : new Intl.NumberFormat(undefined, {
+            maximumFractionDigits: 2
+        }).format(converted);
+};
+
+
+const date = v => {let n=Number(v); if(!Number.isFinite(n))return "—"; if(n>1e12)n/=1000; return new Date(n*1000).toLocaleString();};
+function setStatus(ok,msg){$("dot").className="dot "+(ok?"ok":"bad");$("status").textContent=msg;}
+function numericKeys(data){if(!data.length)return [];const keys=new Set();data.forEach(r=>Object.entries(r).forEach(([k,v])=>{if(k!=="timestamp"&&k!=="last_updated"&&v!==null&&v!==""&&Number.isFinite(Number(v)))keys.add(k)}));return [...keys].sort((a,b)=>{let x=preferred.indexOf(a),y=preferred.indexOf(b);return (x<0?999:x)-(y<0?999:y)||a.localeCompare(b)});}
+
+async function load() {
+    $("error").textContent = "";
+    setStatus(false, "Connecting…");
+    await loadRates();
+    try {
+        const requestUrl = API.statsUrl();
+        console.log("Requesting:", requestUrl.toString());
+
+        const response = await fetch(requestUrl, {
+            cache: "no-store"
+        });
+
+        if (!response.ok) {
+            throw new Error(`API returned HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        // Accept either a direct array or an object containing stats.
+        const stats = Array.isArray(data) ? data : data?.stats;
+
+        if (!Array.isArray(stats)) {
+            throw new Error(
+                "Unexpected API response: expected an array or an object containing a stats array."
+            );
+        }
+
+        rows = stats
+            .filter(x => x && typeof x === "object")
+            .sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+
+        announcers = Array.isArray(data) ? {} : (data.announcers || {});
+
+        render();
+
+        setStatus(true, "API connected");
+        $("updated").textContent =
+            "· refreshed " + new Date().toLocaleTimeString();
+
+    } catch (e) {
+        setStatus(false, "API unavailable");
+        $("error").textContent = e.message;
+        console.error("Dashboard API error:", e);
+    }
+}
+
+
+function render(){
+ $("k-points").textContent = new Intl.NumberFormat().format(rows.length);
+ const latest=rows[rows.length-1]||{};
+
+ const keys=numericKeys(rows),sel=$("metric"),old=sel.value;
+ sel.innerHTML="";
+ keys.forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=nice(k);sel.append(o)});
+ if(keys.includes(old))sel.value=old;else if(keys.includes("statutes_price"))sel.value="statutes_price";else if(keys.length)sel.value=keys[0];
+ draw();
+ const cols=["timestamp",...["statutes_price","current_stability_fee_df","current_interest_rate_df","byc_borrowed","byc_repaid","fees_paid","interest_paid"].filter(k=>rows.some(r=>r[k]!==undefined))];
+ $("thead").innerHTML="<tr>"+cols.map(k=>`<th>${k==="timestamp"?"Time":nice(k)}</th>`).join("")+"</tr>";
+ $("tbody").innerHTML=rows.slice(-30).reverse().map(r=>"<tr>"+cols.map(k=>`<td>${k==="timestamp"?date(r[k]):number(k, r[k])}</td>`).join("")+"</tr>").join("");
+ $("tablecount").textContent=`Last ${Math.min(30,rows.length)} of ${rows.length}`;
+ const ids=Object.keys(announcers);$("anncount").textContent=`${ids.length} launchers`;
+ const host=$("announcers");host.innerHTML="";
+ if(!ids.length){host.innerHTML='<div class="empty">No approved announcer records in this period.</div>';return;}
+ ids.forEach(id=>{const events=Array.isArray(announcers[id])?announcers[id]:[];const last=events[events.length-1]||{};const el=document.createElement("div");el.className="ann";const idel=document.createElement("div");idel.className="annid";idel.textContent=id;const meta=document.createElement("div");meta.className="annmeta";meta.textContent=`${events.length} records · latest ${date(last.timestamp)} · price ${number("statutes_price", last.price)}`;el.append(idel,meta);host.append(el)});
+}
+function draw(){
+ const canvas=$("chart"),ctx=canvas.getContext("2d"),box=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+ canvas.width=Math.max(1,Math.floor(box.width*dpr));canvas.height=Math.max(1,Math.floor(box.height*dpr));ctx.scale(dpr,dpr);
+ const w=box.width,h=box.height,p={l:64,r:18,t:18,b:42},key=$("metric").value;
+ ctx.clearRect(0,0,w,h);
+ const points=rows.map(r=>({t:Number(r.timestamp),v:convertValue(key, r[key])})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v));
+ if(!points.length){ctx.fillStyle="#94a3bb";ctx.font="13px system-ui";ctx.textAlign="center";ctx.fillText("No numeric data available for this metric",w/2,h/2);return;}
+ let min=Math.min(...points.map(p=>p.v)),max=Math.max(...points.map(p=>p.v));if(min===max){let pad=Math.abs(min)*.05||1;min-=pad;max+=pad}
+ const t0=points[0].t,t1=points[points.length-1].t||t0+1;
+ const X=t=>p.l+(t-t0)/(t1-t0||1)*(w-p.l-p.r),Y=v=>p.t+(max-v)/(max-min)*(h-p.t-p.b);
+ ctx.strokeStyle="#263550";ctx.lineWidth=1;ctx.fillStyle="#94a3bb";ctx.font="11px system-ui";
+ for(let i=0;i<=4;i++){let y=p.t+i*(h-p.t-p.b)/4,val=max-i*(max-min)/4;ctx.beginPath();ctx.moveTo(p.l,y);ctx.lineTo(w-p.r,y);ctx.stroke();ctx.textAlign="right";ctx.fillText(Number(val.toPrecision(4)).toString(),p.l-9,y+4)}
+ for(let i=0;i<=4;i++){let x=p.l+i*(w-p.l-p.r)/4,t=t0+i*(t1-t0)/4;ctx.textAlign="center";ctx.fillText(new Date(t*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"}),x,h-14)}
+ ctx.beginPath();points.forEach((pt,i)=>{let x=X(pt.t),y=Y(pt.v);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.strokeStyle="#70d6b3";ctx.lineWidth=2;ctx.stroke();
+ const last=points[points.length-1];ctx.fillStyle="#70d6b3";ctx.beginPath();ctx.arc(X(last.t),Y(last.v),4,0,Math.PI*2);ctx.fill();
+ $("chartnote").textContent=`${nice(key)} · ${points.length.toLocaleString()} points · ${number(key, min)} to ${number(key, max)} · converted values`;
+}
+
+
+// Initialize default date range once
+const today = new Date();
+const oneMonthAgo = new Date(today);
+
+oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
+
+const formatDate = date => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+};
+
+if (!$("startDate").value) {
+    $("startDate").value = formatDate(oneMonthAgo);
+}
+
+if (!$("endDate").value) {
+    $("endDate").value = formatDate(today);
+}
+
+
+$("reload").addEventListener("click", load);
+$("sampleInterval").addEventListener("change", load);
+$("startDate").addEventListener("change", load);
+$("endDate").addEventListener("change", load);
+$("metric").addEventListener("change", draw);
+$("api").addEventListener("change", load);
+window.addEventListener("resize",()=>{if(rows.length)draw()});
+load();
+</script>
+</body>
+</html>
