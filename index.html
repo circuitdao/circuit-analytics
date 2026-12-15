@@ -63,7 +63,7 @@ button{cursor:pointer;background:#1b3150;border-color:#345071}button:hover{backg
             <label for="api">API source</label>
             <select id="api">
                 <option value="http://localhost:8080">Localhost</option>
-                <option value="https://api.circuitdao.com" selected>Circuit API</option>
+                <option value="https://circuit-api-proxy.jakeberger92.workers.dev/" selected>Circuit API</option>
             </select>
         </div>
     </div>
@@ -192,7 +192,7 @@ const metricScales = {
 };
 
 async function fetchStatutes() {
-    const response = await fetch(`https://api.circuitdao.com/statutes`, {
+    const response = await fetch(`https://circuit-api-proxy.jakeberger92.workers.dev/statutes`, {
         method: "POST",
         headers: {
             "Content-Type": "application/json"
