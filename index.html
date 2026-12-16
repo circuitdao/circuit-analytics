@@ -293,7 +293,7 @@ table td:first-child {
 </div>
 <script>
 const $ = id => document.getElementById(id);
-let rows=[], announcers={};
+let rows=[], dailyRows=[], announcers={};
 
 const API = {
     baseUrl: () => $("api").value.trim().replace(/\/+$/, ""),
@@ -528,7 +528,7 @@ async function load() {
             .sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
 
         announcers = Array.isArray(data) ? {} : (data.announcers || {});
-        const dailyRows = calculateDailyChanges(rows);
+        dailyRows = calculateDailyChanges(rows);
         render();
 
         setStatus(true, "API connected");
@@ -543,38 +543,64 @@ async function load() {
 }
 
 
-function render(){
- const latest=rows[rows.length-1]||{};
- $("bycCirculating").textContent =
-    number("byc_in_circulation", latest.byc_in_circulation);
- const keys=numericKeys(rows),sel=$("metric"),old=sel.value;
- sel.innerHTML="";
- keys.forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=nice(k);sel.append(o)});
- if(keys.includes(old))sel.value=old;else if(keys.includes("statutes_price"))sel.value="statutes_price";else if(keys.length)sel.value=keys[0];
- draw();
+function render() {
+    const latest = rows[rows.length - 1] || {};
 
- const cols = [
-    "date",
-    "supply_change",
-    "savings_change"
-];
+    $("bycCirculating").textContent =
+        number("byc_in_circulation", latest.byc_in_circulation);
 
-$("thead").innerHTML = "<tr>" +
-    cols.map(k => `<th>${nice(k)}</th>`).join("") +
-    "</tr>";
+    const cols = ["date", "supply_change", "savings_change"];
 
-$("tbody").innerHTML = dailyRows.slice(-30).reverse().map(r =>
-    "<tr>" + cols.map(k =>
-        `<td>${k === "date" ? r[k] : number(k, r[k])}</td>`
-    ).join("") + "</tr>"
-).join("");
+    const headings = {
+        date: "Date",
+        supply_change: "Supply change (BYC)",
+        savings_change: "Savings change (BYC)"
+    };
 
-$("tablecount").textContent =
-    `Last ${Math.min(30, dailyRows.length)} of ${dailyRows.length}`;
- const ids=Object.keys(announcers);$("anncount").textContent=`${ids.length} launchers`;
- const host=$("announcers");host.innerHTML="";
- if(!ids.length){host.innerHTML='<div class="empty">No approved announcer records in this period.</div>';return;}
- ids.forEach(id=>{const events=Array.isArray(announcers[id])?announcers[id]:[];const last=events[events.length-1]||{};const el=document.createElement("div");el.className="ann";const idel=document.createElement("div");idel.className="annid";idel.textContent=id;const meta=document.createElement("div");meta.className="annmeta";meta.textContent=`${events.length} records · latest ${date(last.timestamp)} · price ${number("statutes_price", last.price)}`;el.append(idel,meta);host.append(el)});
+    $("thead").innerHTML = "<tr>" +
+        cols.map(k => `<th>${headings[k]}</th>`).join("") +
+        "</tr>";
+
+    $("tbody").innerHTML = dailyRows.slice(-30).reverse().map(r =>
+        "<tr>" + cols.map(k =>
+            `<td>${k === "date" ? r[k] : number(k, r[k])}</td>`
+        ).join("") + "</tr>"
+    ).join("");
+
+    $("tablecount").textContent =
+        `Last ${Math.min(30, dailyRows.length)} of ${dailyRows.length}`;
+
+    const ids = Object.keys(announcers);
+    $("anncount").textContent = `${ids.length} launchers`;
+
+    const host = $("announcers");
+    host.innerHTML = "";
+
+    if (!ids.length) {
+        host.innerHTML =
+            '<div class="empty">No approved announcer records in this period.</div>';
+        return;
+    }
+
+    ids.forEach(id => {
+        const events = Array.isArray(announcers[id]) ? announcers[id] : [];
+        const last = events[events.length - 1] || {};
+
+        const el = document.createElement("div");
+        el.className = "ann";
+
+        const idel = document.createElement("div");
+        idel.className = "annid";
+        idel.textContent = id;
+
+        const meta = document.createElement("div");
+        meta.className = "annmeta";
+        meta.textContent =
+            `${events.length} records · latest ${date(last.timestamp)} · price ${number("statutes_price", last.price)}`;
+
+        el.append(idel, meta);
+        host.append(el);
+    });
 }
 function draw(){
  const canvas=$("chart"),ctx=canvas.getContext("2d"),box=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
@@ -622,9 +648,7 @@ $("reload").addEventListener("click", load);
 $("sampleInterval").addEventListener("change", load);
 $("startDate").addEventListener("change", load);
 $("endDate").addEventListener("change", load);
-$("metric").addEventListener("change", draw);
 $("api").addEventListener("change", load);
-window.addEventListener("resize",()=>{if(rows.length)draw()});
 load();
 </script>
 </body>
