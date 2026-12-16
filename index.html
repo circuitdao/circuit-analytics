@@ -26,7 +26,34 @@ button{cursor:pointer;background:#1b3150;border-color:#345071}button:hover{backg
 .card{padding:17px 18px;min-height:108px}.klabel{color:var(--muted);font-size:12px}.kvalue{font-size:23px;font-weight:650;letter-spacing:-.4px;margin-top:9px;overflow-wrap:anywhere}.kfoot{font-size:11px;color:#74849d;margin-top:3px}
 .panel{padding:18px;margin-top:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:12px}.panel h2{font-size:15px;margin:0}.charttools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chartwrap{height:330px;position:relative}canvas{width:100%;height:100%;display:block}
 .chartnote{color:var(--muted);font-size:11px;margin-top:7px}.lower{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:15px}
-.tablewrap{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}th,td{text-align:right;padding:9px 10px;border-bottom:1px solid #22304a}th{color:var(--muted);font-weight:550;position:sticky;top:0;background:#121b2d}th:first-child,td:first-child{text-align:left}
+.lower {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr);
+    gap: 15px;
+    min-width: 0;
+}
+
+.lower > .panel {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.tablewrap {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: auto;
+    max-height: 360px;
+}
+
+table {
+    border-collapse: collapse;
+    width: max-content;
+    min-width: 100%;
+    font-size: 12px;
+    white-space: nowrap;
+}    
 .annlist{display:flex;flex-direction:column;gap:9px;max-height:350px;overflow:auto}.ann{padding:10px 11px;background:#111b2e;border:1px solid #22304a;border-radius:8px}.annid{font:11px ui-monospace,monospace;color:var(--blue);overflow-wrap:anywhere}.annmeta{color:var(--muted);font-size:11px;margin-top:4px}
 .empty{color:var(--muted);padding:22px;text-align:center}.error{color:var(--red);font-size:12px;margin-top:8px;max-width:460px}
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.lower{grid-template-columns:1fr}.top{flex-direction:column}}
