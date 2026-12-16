@@ -7,7 +7,97 @@
 <style>
 :root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#17223a;--line:#263550;--text:#e8eef9;--muted:#94a3bb;--accent:#70d6b3;--blue:#80aaff;--red:#ff8b8b}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% -10%,#1b3150 0,transparent 42%),var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
-.wrap{max-width:1440px;margin:auto;padding:28px 24px 50px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:24px}
+
+.dashboard-header {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr 1fr;
+    gap: 14px;
+    align-items: stretch;
+    margin-bottom: 24px;
+}
+
+.header-card {
+    background: linear-gradient(145deg,#141e33,#10182a);
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    padding: 17px;
+    min-width: 0;
+}
+
+.header-card-title {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 14px;
+}
+
+.date-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 10px;
+}
+
+.date-controls > div {
+    min-width: 0;
+}
+
+.date-controls label,
+.api-card label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    margin-bottom: 6px;
+}
+
+.date-controls input,
+.date-controls select,
+.api-actions select {
+    width: 100%;
+    min-width: 0;
+}
+
+.api-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.api-actions select {
+    flex: 1;
+}
+
+.api-actions button {
+    white-space: nowrap;
+}
+
+@media(max-width: 1000px) {
+    .dashboard-header {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .title-card {
+        grid-column: 1 / -1;
+    }
+}
+
+@media(max-width: 600px) {
+    .dashboard-header {
+        grid-template-columns: 1fr;
+    }
+
+    .title-card {
+        grid-column: auto;
+    }
+
+    .date-controls {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .date-controls > div:last-child {
+        grid-column: 1 / -1;
+    }
+}
+
+.wrap{max-width:1440px;margin:auto;padding:28px 24px 50px}
 h1{font-size:25px;letter-spacing:-.5px;margin:0 0 5px}.sub{color:var(--muted)}.status{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;margin-top:8px}.dot{width:8px;height:8px;border-radius:50%;background:#64748b}.dot.ok{background:var(--accent);box-shadow:0 0 12px #70d6b366}.dot.bad{background:var(--red)}
 .controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.controls label{color:var(--muted);font-size:12px}.control-area {
     display: flex;
@@ -85,39 +175,63 @@ table td:first-child {
 </head>
 <body>
 <div class="wrap">
-  <header class="top">
-    <div>
-      <h1>Circuit Protocol Analytics</h1>
-      <div class="sub">Data from the Circuit Analytics API</div>
-      <div class="status"><span id="dot" class="dot"></span><span id="status">Waiting for API…</span><span id="updated"></span></div>
-      <div id="error" class="error"></div>
-    </div>
-    <div class="control-area">
-        <div class="controls">
-            <label for="startDate">From</label>
-            <input type="date" id="startDate">
+  
+    <header class="top dashboard-header">
 
-            <label for="endDate">To</label>
-            <input type="date" id="endDate">
+        <section class="header-card title-card">
+            <h1>Circuit Protocol Analytics</h1>
+            <div class="sub">Data from the Circuit Analytics API</div>
 
-            <label for="sampleInterval">Sampling interval</label>
-            <select id="sampleInterval">
-                <option value="1h">1 hour</option>
-                <option value="1d" selected>1 day</option>
-            </select>
+            <div class="status">
+                <span id="dot" class="dot"></span>
+                <span id="status">Waiting for API…</span>
+                <span id="updated"></span>
+            </div>
 
-            <button id="reload">Refresh</button>
-        </div>
+            <div id="error" class="error"></div>
+        </section>
 
-        <div class="controls api-controls">
+        <section class="header-card date-card">
+            <div class="header-card-title">Date Range & Sampling</div>
+
+            <div class="date-controls">
+                <div>
+                    <label for="startDate">From</label>
+                    <input type="date" id="startDate">
+                </div>
+
+                <div>
+                    <label for="endDate">To</label>
+                    <input type="date" id="endDate">
+                </div>
+
+                <div>
+                    <label for="sampleInterval">Sampling interval</label>
+                    <select id="sampleInterval">
+                        <option value="1h">1 hour</option>
+                        <option value="1d" selected>1 day</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <section class="header-card api-card">
+            <div class="header-card-title">API Connection</div>
+
             <label for="api">API source</label>
-            <select id="api">
-                <option value="http://localhost:8080">Localhost</option>
-                <option value="https://circuit-api-proxy.jakeberger92.workers.dev/" selected>Circuit API</option>
-            </select>
-        </div>
-    </div>
-  </header>
+
+            <div class="api-actions">
+                <select id="api">
+                    <option value="http://localhost:8080">Localhost</option>
+                    <option value="https://circuit-api-proxy.jakeberger92.workers.dev/" selected>Circuit API</option>
+                </select>
+
+                <button id="reload">Refresh</button>
+            </div>
+        </section>
+
+    </header>
+
 
   <section class="grid">
     <div class="card">
