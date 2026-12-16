@@ -33,12 +33,18 @@
 
 .date-controls {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+    width: 100%;
+    min-width: 0;
 }
 
 .date-controls > div {
     min-width: 0;
+}
+
+.date-controls > div:last-child {
+    grid-column: 1 / -1;
 }
 
 .date-controls label,
@@ -54,19 +60,8 @@
 .api-actions select {
     width: 100%;
     min-width: 0;
-}
-
-.api-actions {
-    display: flex;
-    gap: 8px;
-}
-
-.api-actions select {
-    flex: 1;
-}
-
-.api-actions button {
-    white-space: nowrap;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 @media(max-width: 1000px) {
