@@ -396,7 +396,7 @@ function draw(){
  for(let i=0;i<=4;i++){let x=p.l+i*(w-p.l-p.r)/4,t=t0+i*(t1-t0)/4;ctx.textAlign="center";ctx.fillText(new Date(t*1000).toLocaleDateString(undefined,{month:"short",day:"numeric"}),x,h-14)}
  ctx.beginPath();points.forEach((pt,i)=>{let x=X(pt.t),y=Y(pt.v);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.strokeStyle="#70d6b3";ctx.lineWidth=2;ctx.stroke();
  const last=points[points.length-1];ctx.fillStyle="#70d6b3";ctx.beginPath();ctx.arc(X(last.t),Y(last.v),4,0,Math.PI*2);ctx.fill();
- $("chartnote").textContent=`${nice(key)} · ${points.length.toLocaleString()} points · ${number(key, min)} to ${number(key, max)} · converted values`;
+ $("chartnote").textContent=`${nice(key)} · ${points.length.toLocaleString()} points`;
 }
 
 
