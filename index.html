@@ -500,8 +500,6 @@ async function load() {
     setStatus(false, "Connecting…");
     await loadRates();
 
-    const dailyRows = calculateDailyChanges(rows);
-
     try {
         const requestUrl = API.statsUrl();
         console.log("Requesting:", requestUrl.toString());
@@ -554,6 +552,9 @@ function render(){
  keys.forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=nice(k);sel.append(o)});
  if(keys.includes(old))sel.value=old;else if(keys.includes("statutes_price"))sel.value="statutes_price";else if(keys.length)sel.value=keys[0];
  draw();
+
+const dailyRows = calculateDailyChanges(rows);
+
  const cols = [
     "date",
     "supply_change",
