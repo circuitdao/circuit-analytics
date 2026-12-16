@@ -363,7 +363,6 @@ async function load() {
 
 
 function render(){
- $("k-points").textContent = new Intl.NumberFormat().format(rows.length);
  const latest=rows[rows.length-1]||{};
 
  const keys=numericKeys(rows),sel=$("metric"),old=sel.value;
