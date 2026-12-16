@@ -273,7 +273,7 @@ table td:first-child {
 
   <section class="panel">
     <div class="panelhead">
-      <h2>Stats over time</h2>
+      <h2>Metrics over time</h2>
       <div class="charttools"><label for="metric">Metric</label><select id="metric"></select></div>
     </div>
     <div class="chartwrap"><canvas id="chart"></canvas></div>
@@ -550,10 +550,15 @@ function render() {
         number("byc_in_circulation", latest.byc_in_circulation);
     const metric = $("metric");
     const selected = metric.value;
-
-    metric.innerHTML = Object.keys(metricScales)
-        .map(k => `<option value="${k}">${labels[k] || k}</option>`)
+    const keys = numericKeys(rows);
+    
+    metric.innerHTML = keys
+        .map(k => `<option value="${k}">${nice(k)}</option>`)
         .join("");
+    
+    if (keys.includes(selected)) {
+        metric.value = selected;
+    }
     
     if (selected && metricScales[selected] !== undefined) {
         metric.value = selected;
