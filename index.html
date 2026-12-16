@@ -273,7 +273,7 @@ table td:first-child {
 
   <section class="panel">
     <div class="panelhead">
-      <h2>Daily change to supply and savings</h2>
+      <h2>Stats over time</h2>
       <div class="charttools"><label for="metric">Metric</label><select id="metric"></select></div>
     </div>
     <div class="chartwrap"><canvas id="chart"></canvas></div>
@@ -548,7 +548,7 @@ function render() {
 
     $("bycCirculating").textContent =
         number("byc_in_circulation", latest.byc_in_circulation);
-
+    draw();
     const cols = ["date", "supply_change", "savings_change"];
 
     const headings = {
@@ -649,6 +649,8 @@ $("sampleInterval").addEventListener("change", load);
 $("startDate").addEventListener("change", load);
 $("endDate").addEventListener("change", load);
 $("api").addEventListener("change", load);
+$("metric").addEventListener("change", draw);
+window.addEventListener("resize", draw);
 load();
 </script>
 </body>
