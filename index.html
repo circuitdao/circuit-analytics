@@ -528,7 +528,7 @@ async function load() {
             .sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
 
         announcers = Array.isArray(data) ? {} : (data.announcers || {});
-
+        const dailyRows = calculateDailyChanges(rows);
         render();
 
         setStatus(true, "API connected");
@@ -552,8 +552,6 @@ function render(){
  keys.forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=nice(k);sel.append(o)});
  if(keys.includes(old))sel.value=old;else if(keys.includes("statutes_price"))sel.value="statutes_price";else if(keys.length)sel.value=keys[0];
  draw();
-
-const dailyRows = calculateDailyChanges(rows);
 
  const cols = [
     "date",
