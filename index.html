@@ -8,6 +8,12 @@
 :root{color-scheme:dark;--bg:#0b1020;--panel:#121a2d;--panel2:#17223a;--line:#263550;--text:#e8eef9;--muted:#94a3bb;--accent:#70d6b3;--blue:#80aaff;--red:#ff8b8b}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% -10%,#1b3150 0,transparent 42%),var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
 
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+    
 .dashboard-header {
     display: grid;
     grid-template-columns: 1fr 1.6fr 1fr;
@@ -41,6 +47,7 @@
 
 .date-controls > div {
     min-width: 0;
+    max-width: 100%;
 }
 
 .date-controls > div:last-child {
@@ -58,10 +65,16 @@
 .date-controls input,
 .date-controls select,
 .api-actions select {
+    display: block;
     width: 100%;
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
+}
+
+.date-card {
+    min-width: 0;
+    max-width: 100%;
 }
 
 @media(max-width: 1000px) {
