@@ -62,14 +62,20 @@
     margin-bottom: 6px;
 }
 
-.date-controls input,
-.date-controls select,
-.api-actions select {
+.date-controls input[type="date"],
+.date-controls select {
     display: block;
     width: 100%;
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
+    font-size: 14px;
+    padding: 9px 5px;
+}
+
+.date-controls input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
 }
 
 .date-card {
@@ -221,7 +227,6 @@ table td:first-child {
         </select>
     </div>
 </div>
-            </div>
         </section>
 
         <section class="header-card api-card">
