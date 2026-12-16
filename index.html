@@ -273,7 +273,7 @@ table td:first-child {
 
   <section class="panel">
     <div class="panelhead">
-      <h2>Historical series</h2>
+      <h2>Daily change to supply and savings</h2>
       <div class="charttools"><label for="metric">Metric</label><select id="metric"></select></div>
     </div>
     <div class="chartwrap"><canvas id="chart"></canvas></div>
@@ -390,6 +390,30 @@ async function fetchStatutes() {
     return response.json();
 }
 
+function calculateDailyChanges(rows) {
+    const results = [];
+
+    for (let i = 1; i < rows.length; i++) {
+        const current = rows[i];
+        const previous = rows[i - 1];
+
+        results.push({
+            date: new Date(Number(current.timestamp) * 1000)
+                .toISOString().slice(0, 10),
+
+            supply_change:
+                (Number(current.byc_in_circulation) -
+                 Number(previous.byc_in_circulation)) / 1000,
+
+            savings_change:
+                (Number(current.savings_balance) -
+                 Number(previous.savings_balance)) / 1000
+        });
+    }
+
+    return results;
+}
+
 const annualRate = df =>
     (Math.pow(Number(df) / 1e10, 525600) - 1) * 100;
 
@@ -476,7 +500,7 @@ async function load() {
     setStatus(false, "Connecting…");
     await loadRates();
 
-    
+    const dailyChanges = calculateDailyChanges(rows);
 
     try {
         const requestUrl = API.statsUrl();
@@ -530,10 +554,24 @@ function render(){
  keys.forEach(k=>{const o=document.createElement("option");o.value=k;o.textContent=nice(k);sel.append(o)});
  if(keys.includes(old))sel.value=old;else if(keys.includes("statutes_price"))sel.value="statutes_price";else if(keys.length)sel.value=keys[0];
  draw();
- const cols=["timestamp",...["statutes_price","current_stability_fee_df","current_interest_rate_df","byc_borrowed","byc_repaid","fees_paid","interest_paid"].filter(k=>rows.some(r=>r[k]!==undefined))];
- $("thead").innerHTML="<tr>"+cols.map(k=>`<th>${k==="timestamp"?"Time":nice(k)}</th>`).join("")+"</tr>";
- $("tbody").innerHTML=rows.slice(-30).reverse().map(r=>"<tr>"+cols.map(k=>`<td>${k==="timestamp"?date(r[k]):number(k, r[k])}</td>`).join("")+"</tr>").join("");
- $("tablecount").textContent=`Last ${Math.min(30,rows.length)} of ${rows.length}`;
+ const cols = [
+    "date",
+    "supply_change",
+    "savings_change"
+];
+
+$("thead").innerHTML = "<tr>" +
+    cols.map(k => `<th>${nice(k)}</th>`).join("") +
+    "</tr>";
+
+$("tbody").innerHTML = dailyRows.slice(-30).reverse().map(r =>
+    "<tr>" + cols.map(k =>
+        `<td>${k === "date" ? r[k] : number(k, r[k])}</td>`
+    ).join("") + "</tr>"
+).join("");
+
+$("tablecount").textContent =
+    `Last ${Math.min(30, dailyRows.length)} of ${dailyRows.length}`;
  const ids=Object.keys(announcers);$("anncount").textContent=`${ids.length} launchers`;
  const host=$("announcers");host.innerHTML="";
  if(!ids.length){host.innerHTML='<div class="empty">No approved announcer records in this period.</div>';return;}
