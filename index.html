@@ -500,7 +500,7 @@ async function load() {
     setStatus(false, "Connecting…");
     await loadRates();
 
-    const dailyChanges = calculateDailyChanges(rows);
+    const dailyRows = calculateDailyChanges(rows);
 
     try {
         const requestUrl = API.statsUrl();
