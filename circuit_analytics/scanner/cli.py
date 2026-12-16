@@ -13,15 +13,17 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import ssl
 
 
-def _make_client():
+async def _make_client():
     from chia.full_node.full_node_rpc_client import FullNodeRpcClient
     from chia.util.config import load_config
     from chia_rs.sized_ints import uint16
 
     root_path = Path(os.environ.get("CHIA_ROOT", Path.home() / ".chia" / "mainnet"))
     config = load_config(root_path, "config.yaml")
+    config["rpc_timeout"] = 600
 
     node_str = os.environ.get("CHIA_NODES", "").split(",")[0].strip()
     if node_str:
@@ -30,7 +32,15 @@ def _make_client():
         host = config.get("self_hostname", "127.0.0.1")
         port = config.get("full_node", {}).get("rpc_port", 8555)
 
-    return FullNodeRpcClient.create(host, uint16(int(port)), root_path, config)
+    client = await FullNodeRpcClient.create(
+        host, uint16(int(port)), root_path, config
+    )
+
+
+    client.ssl_context = ssl.create_default_context(
+        cafile="/etc/ssl/certs/ca-certificates.crt"
+    )
+    return client
 
 
 async def _run(db_path: str, max_blocks: int) -> None:

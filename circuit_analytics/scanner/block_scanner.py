@@ -50,8 +50,8 @@ log = logging.getLogger(__name__)
 SECONDS_PER_DAY = 86400
 REORG_CHECK_DEPTH = 10
 REORG_SAFETY_BUFFER = 10
-BLOCKS_TO_FETCH = 200
-SPENDS_FETCH_CONCURRENCY = 20
+BLOCKS_TO_FETCH = 1000
+SPENDS_FETCH_CONCURRENCY = 5
 
 
 async def _fetch_block_spends(client: FullNodeRpcClient, header_hash: bytes32, sem: asyncio.Semaphore):
@@ -534,7 +534,8 @@ async def scan_blocks(
         retries = 3
         while retries:
             try:
-                block_records = await client.get_block_records(end_height, end_height + BLOCKS_TO_FETCH)
+                fetch_end = min(end_height + BLOCKS_TO_FETCH, current_height + 1)
+                block_records = await client.get_block_records(end_height, fetch_end)
                 break
             except asyncio.TimeoutError:
                 log.warning("Timeout fetching block records, retrying...")
@@ -719,6 +720,12 @@ async def scan_blocks(
 
         _downsample_old_blockstats(conn, current_timestamp)
         conn.commit()
+
+        print(
+            f"Scanned to block {new_last_height} "
+            f"({total_blocks_scanned} blocks scanned, "
+            f"{current_height - new_last_height} blocks left)"
+        )
 
         if new_last_height != -1 and new_last_height // 10000 > last_printed_milestone:
             last_printed_milestone = new_last_height // 10000

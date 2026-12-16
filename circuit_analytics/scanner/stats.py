@@ -229,4 +229,6 @@ def calculate_stats(
         "projected_revenue": projected_revenue,
         "projected_cost": projected_cost,
         "projected_profit": projected_profit,
+        "current_stability_fee_df": current_sf_df,
+        "current_interest_rate_df": current_ir_df,
     }
