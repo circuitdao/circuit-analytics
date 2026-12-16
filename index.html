@@ -548,6 +548,18 @@ function render() {
 
     $("bycCirculating").textContent =
         number("byc_in_circulation", latest.byc_in_circulation);
+    const metric = $("metric");
+    const selected = metric.value;
+
+    metric.innerHTML = Object.keys(metricScales)
+        .map(k => `<option value="${k}">${labels[k] || k}</option>`)
+        .join("");
+    
+    if (selected && metricScales[selected] !== undefined) {
+        metric.value = selected;
+    }
+
+    
     draw();
     const cols = ["date", "supply_change", "savings_change"];
 
