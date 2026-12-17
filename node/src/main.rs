@@ -1,4 +1,3 @@
-
 use std::{
     collections::{HashMap, HashSet},
     error::Error,
@@ -21,17 +20,13 @@ use axum::{
 use chia_wallet_sdk::{
     chia::{
         protocol::{
-            ChiaProtocolMessage, Coin, CoinSpend, NewPeakWallet,
-            RejectAdditionsRequest, RejectBlockHeaders, RejectRemovalsRequest,
-            RequestAdditions, RequestBlockHeaders, RequestRemovals,
-            RespondAdditions, RespondBlockHeaders, RespondRemovals,
+            ChiaProtocolMessage, Coin, CoinSpend, NewPeakWallet, RejectAdditionsRequest,
+            RejectBlockHeaders, RejectRemovalsRequest, RequestAdditions, RequestBlockHeaders,
+            RequestRemovals, RespondAdditions, RespondBlockHeaders, RespondRemovals,
         },
         traits::Streamable,
     },
-    client::{
-        Network, Peer, PeerOptions, connect_peer,
-        create_rustls_connector, load_ssl_cert,
-    },
+    client::{Network, Peer, PeerOptions, connect_peer, create_rustls_connector, load_ssl_cert},
     prelude::Bytes32,
 };
 
@@ -50,7 +45,7 @@ use tokio::process::Command;
 
 type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-const MAX_PEERS: usize = 30;
+const MAX_PEERS: usize = 3;
 const MAX_CONCURRENT_PUZZLE_REQUESTS: usize = 30;
 const MAX_CONSECUTIVE_REJECTIONS: usize = 5;
 const MAX_CONCURRENT_HEADER_REQUESTS: usize = 30;
@@ -107,20 +102,12 @@ pub struct FullNodeRpcClient {
 impl PeerManager {
     // Record an explicit protocol rejection.
     // Disconnect the peer after MAX_CONSECUTIVE_REJECTIONS.
-    async fn record_rejection(
-        &self,
-        slot: &Arc<PeerSlot>,
-        index: usize,
-        reason: &str,
-    ) {
+    async fn record_rejection(&self, slot: &Arc<PeerSlot>, index: usize, reason: &str) {
         let count = slot.rejections.fetch_add(1, Ordering::SeqCst) + 1;
 
         eprintln!(
             "Peer {} rejected request ({}/{} consecutive): {}",
-            index,
-            count,
-            MAX_CONSECUTIVE_REJECTIONS,
-            reason
+            index, count, MAX_CONSECUTIVE_REJECTIONS, reason
         );
 
         if count >= MAX_CONSECUTIVE_REJECTIONS {
@@ -128,9 +115,7 @@ impl PeerManager {
 
             eprintln!(
                 "Disconnecting peer {} ({}) after {} consecutive rejections",
-                index,
-                address,
-                count
+                index, address, count
             );
 
             slot.connected.store(false, Ordering::SeqCst);
@@ -150,10 +135,7 @@ impl PeerManager {
         slot.rejections.store(0, Ordering::SeqCst);
     }
 
-    async fn discover_replacement(
-        &self,
-        slot: &Arc<PeerSlot>,
-    ) -> ClientResult<Option<SocketAddr>> {
+    async fn discover_replacement(&self, slot: &Arc<PeerSlot>) -> ClientResult<Option<SocketAddr>> {
         let _discovery_guard = self.discovery_lock.lock().await;
 
         let old_address = *slot.address.read().await;
@@ -375,12 +357,7 @@ impl PeerManager {
 
                 if slot
                     .busy
-                    .compare_exchange(
-                        false,
-                        true,
-                        Ordering::AcqRel,
-                        Ordering::Relaxed,
-                    )
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
                     .is_ok()
                 {
                     if slot.connected.load(Ordering::Acquire) {
@@ -395,9 +372,7 @@ impl PeerManager {
             }
 
             if eligible == 0 {
-                return Err(
-                    io::Error::other("No untried healthy peers available").into()
-                );
+                return Err(io::Error::other("No untried healthy peers available").into());
             }
 
             sleep(Duration::from_millis(PEER_WAIT_INTERVAL_MS)).await;
@@ -526,11 +501,9 @@ impl FullNodeRpcClient {
 
         let result = timeout(
             Duration::from_secs(60),
-            peer.request_fallible::<
-                RespondBlockHeaders,
-                RejectBlockHeaders,
-                RequestBlockHeaders,
-            >(request),
+            peer.request_fallible::<RespondBlockHeaders, RejectBlockHeaders, RequestBlockHeaders>(
+                request,
+            ),
         )
         .await;
 
@@ -545,9 +518,7 @@ impl FullNodeRpcClient {
             Err(e) => {
                 slot.connected.store(false, Ordering::SeqCst);
 
-                return Err(
-                    io::Error::new(io::ErrorKind::TimedOut, e.to_string()).into()
-                );
+                return Err(io::Error::new(io::ErrorKind::TimedOut, e.to_string()).into());
             }
         };
 
@@ -556,9 +527,7 @@ impl FullNodeRpcClient {
                 self.manager.record_success(&slot);
                 Ok(response)
             }
-            Err(e) => Err(
-                io::Error::other(format!("Headers rejected: {e:?}")).into()
-            ),
+            Err(e) => Err(io::Error::other(format!("Headers rejected: {e:?}")).into()),
         }
     }
 
@@ -584,11 +553,9 @@ impl FullNodeRpcClient {
 
         let result = timeout(
             Duration::from_secs(60),
-            peer.request_fallible::<
-                RespondAdditions,
-                RejectAdditionsRequest,
-                RequestAdditions,
-            >(request),
+            peer.request_fallible::<RespondAdditions, RejectAdditionsRequest, RequestAdditions>(
+                request,
+            ),
         )
         .await;
 
@@ -603,9 +570,7 @@ impl FullNodeRpcClient {
             Err(e) => {
                 slot.connected.store(false, Ordering::SeqCst);
 
-                return Err(
-                    io::Error::new(io::ErrorKind::TimedOut, e.to_string()).into()
-                );
+                return Err(io::Error::new(io::ErrorKind::TimedOut, e.to_string()).into());
             }
         };
 
@@ -614,9 +579,7 @@ impl FullNodeRpcClient {
                 self.manager.record_success(&slot);
                 Ok(response)
             }
-            Err(e) => Err(
-                io::Error::other(format!("Additions rejected: {e:?}")).into()
-            ),
+            Err(e) => Err(io::Error::other(format!("Additions rejected: {e:?}")).into()),
         }
     }
 
@@ -631,11 +594,7 @@ impl FullNodeRpcClient {
         let mut last_error = String::from("No peers available");
 
         for _ in 0..peer_count {
-            let reservation = match self
-                .manager
-                .acquire_peer_excluding(&attempted)
-                .await
-            {
+            let reservation = match self.manager.acquire_peer_excluding(&attempted).await {
                 Ok(reservation) => reservation,
                 Err(e) => {
                     last_error = e.to_string();
@@ -666,11 +625,9 @@ impl FullNodeRpcClient {
 
             let result = timeout(
                 Duration::from_secs(60),
-                peer.request_fallible::<
-                    RespondRemovals,
-                    RejectRemovalsRequest,
-                    RequestRemovals,
-                >(request),
+                peer.request_fallible::<RespondRemovals, RejectRemovalsRequest, RequestRemovals>(
+                    request,
+                ),
             )
             .await;
 
@@ -713,10 +670,7 @@ impl FullNodeRpcClient {
                     slot.connected.store(false, Ordering::SeqCst);
                     last_error = format!("Removals request timed out: {error}");
 
-                    eprintln!(
-                        "Peer {} timed out on removals at height {}",
-                        index, height
-                    );
+                    eprintln!("Peer {} timed out on removals at height {}", index, height);
                 }
             }
         }
@@ -742,10 +696,7 @@ impl FullNodeRpcClient {
         let mut last_error = String::from("No peers available");
 
         for _ in 0..peer_count {
-            let reservation = match manager
-                .acquire_peer_excluding(&attempted)
-                .await
-            {
+            let reservation = match manager.acquire_peer_excluding(&attempted).await {
                 Ok(reservation) => reservation,
                 Err(e) => {
                     last_error = e.to_string();
@@ -785,18 +736,14 @@ impl FullNodeRpcClient {
                     };
 
                     let bytes = spend.to_bytes().map_err(|e| {
-                        io::Error::other(format!(
-                            "CoinSpend serialization failed: {e}"
-                        ))
+                        io::Error::other(format!("CoinSpend serialization failed: {e}"))
                     })?;
 
                     return Ok(hex::encode(bytes.as_slice()));
                 }
 
                 Ok(Ok(Err(rejection))) => {
-                    last_error = format!(
-                        "Puzzle solution rejected: {rejection:?}"
-                    );
+                    last_error = format!("Puzzle solution rejected: {rejection:?}");
 
                     eprintln!(
                         "Peer {} rejected puzzle solution for coin {} at height {}",
@@ -807,9 +754,7 @@ impl FullNodeRpcClient {
 
                     drop(guard);
 
-                    manager
-                        .record_rejection(&slot, index, &last_error)
-                        .await;
+                    manager.record_rejection(&slot, index, &last_error).await;
                 }
 
                 Ok(Err(error)) => {
@@ -817,9 +762,7 @@ impl FullNodeRpcClient {
 
                     slot.connected.store(false, Ordering::SeqCst);
 
-                    last_error = format!(
-                        "Puzzle solution request failed: {error}"
-                    );
+                    last_error = format!("Puzzle solution request failed: {error}");
 
                     eprintln!(
                         "Peer {} failed puzzle solution request at height {}: {}",
@@ -832,9 +775,7 @@ impl FullNodeRpcClient {
 
                     slot.connected.store(false, Ordering::SeqCst);
 
-                    last_error = format!(
-                        "Puzzle solution request timed out: {error}"
-                    );
+                    last_error = format!("Puzzle solution request timed out: {error}");
 
                     eprintln!(
                         "Peer {} timed out fetching coin {} at height {}",
@@ -856,10 +797,7 @@ impl FullNodeRpcClient {
     }
 
     // Fetch puzzle solutions concurrently, preserving the original coin order.
-    pub async fn get_block_spends(
-        &self,
-        header_hash: &str,
-    ) -> ClientResult<Vec<String>> {
+    pub async fn get_block_spends(&self, header_hash: &str) -> ClientResult<Vec<String>> {
         let height = self
             .headers
             .read()
@@ -900,15 +838,12 @@ impl FullNodeRpcClient {
 
         println!(
             "Fetching {} puzzle solutions at height {} with concurrency {}",
-            total,
-            height,
-            concurrency
+            total, height, concurrency
         );
 
         let mut tasks = JoinSet::new();
 
-        let mut spends: Vec<Option<String>> =
-            (0..total).map(|_| None).collect();
+        let mut spends: Vec<Option<String>> = (0..total).map(|_| None).collect();
 
         let mut next_coin = 0usize;
 
@@ -919,8 +854,7 @@ impl FullNodeRpcClient {
             let manager = self.manager.clone();
 
             tasks.spawn(async move {
-                let result =
-                    Self::fetch_coin_spend(manager, coin, height).await;
+                let result = Self::fetch_coin_spend(manager, coin, height).await;
 
                 (index, result)
             });
@@ -930,11 +864,8 @@ impl FullNodeRpcClient {
 
         // Start another request whenever one finishes.
         while let Some(result) = tasks.join_next().await {
-            let (index, spend) = result.map_err(|e| {
-                io::Error::other(format!(
-                    "Puzzle solution task failed: {e}"
-                ))
-            })?;
+            let (index, spend) = result
+                .map_err(|e| io::Error::other(format!("Puzzle solution task failed: {e}")))?;
 
             spends[index] = Some(spend?);
 
@@ -944,8 +875,7 @@ impl FullNodeRpcClient {
                 let manager = self.manager.clone();
 
                 tasks.spawn(async move {
-                    let result =
-                        Self::fetch_coin_spend(manager, coin, height).await;
+                    let result = Self::fetch_coin_spend(manager, coin, height).await;
 
                     (index, result)
                 });
@@ -957,11 +887,7 @@ impl FullNodeRpcClient {
         // Restore the original coin ordering.
         let spends = spends
             .into_iter()
-            .map(|spend| {
-                spend.ok_or_else(|| {
-                    io::Error::other("Missing puzzle solution result")
-                })
-            })
+            .map(|spend| spend.ok_or_else(|| io::Error::other("Missing puzzle solution result")))
             .collect::<Result<Vec<_>, _>>()?;
 
         println!(
@@ -1028,9 +954,7 @@ impl FullNodeRpcClient {
 
         println!(
             "Fetching {} heights in {} chunks with concurrency {}",
-            total_heights,
-            total_chunks,
-            concurrency
+            total_heights, total_chunks, concurrency
         );
 
         let mut tasks = JoinSet::new();
@@ -1048,9 +972,7 @@ impl FullNodeRpcClient {
             let client = self.clone();
 
             tasks.spawn(async move {
-                let result = client
-                    .get_block_records_chunk(chunk_start, chunk_end)
-                    .await;
+                let result = client.get_block_records_chunk(chunk_start, chunk_end).await;
 
                 (chunk_start, chunk_end, result)
             });
@@ -1061,11 +983,7 @@ impl FullNodeRpcClient {
         // Process completed chunks and schedule replacements.
         while let Some(result) = tasks.join_next().await {
             let (chunk_start, chunk_end, result) =
-                result.map_err(|e| {
-                    io::Error::other(format!(
-                        "Header task failed: {e}"
-                    ))
-                })?;
+                result.map_err(|e| io::Error::other(format!("Header task failed: {e}")))?;
 
             match result {
                 Ok(mut chunk_records) => {
@@ -1080,7 +998,8 @@ impl FullNodeRpcClient {
                         chunk_start,
                         chunk_end - 1,
                         e
-                    )).into());
+                    ))
+                    .into());
                 }
             }
 
@@ -1093,9 +1012,7 @@ impl FullNodeRpcClient {
                 let client = self.clone();
 
                 tasks.spawn(async move {
-                    let result = client
-                        .get_block_records_chunk(chunk_start, chunk_end)
-                        .await;
+                    let result = client.get_block_records_chunk(chunk_start, chunk_end).await;
 
                     (chunk_start, chunk_end, result)
                 });
@@ -1105,14 +1022,9 @@ impl FullNodeRpcClient {
         }
 
         // Restore chronological order.
-        records.sort_by_key(|record| {
-            record["height"].as_u64().unwrap_or(0)
-        });
+        records.sort_by_key(|record| record["height"].as_u64().unwrap_or(0));
 
-        println!(
-            "Finished fetching {} block records",
-            records.len()
-        );
+        println!("Finished fetching {} block records", records.len());
 
         Ok(records)
     }
@@ -1122,9 +1034,7 @@ impl FullNodeRpcClient {
         start_height: u32,
         end_height: u32,
     ) -> ClientResult<Vec<Value>> {
-        let headers = self
-            .get_block_headers(start_height, end_height)
-            .await?;
+        let headers = self.get_block_headers(start_height, end_height).await?;
 
         let mut records = Vec::new();
         let mut cache = self.headers.write().await;
@@ -1141,11 +1051,7 @@ impl FullNodeRpcClient {
             let foliage_bytes = header
                 .foliage
                 .to_bytes()
-                .map_err(|e| {
-                    io::Error::other(format!(
-                        "Foliage serialization failed: {e}"
-                    ))
-                })?;
+                .map_err(|e| io::Error::other(format!("Foliage serialization failed: {e}")))?;
 
             let hash = hex::encode(Sha256::digest(&foliage_bytes));
 
@@ -1237,8 +1143,6 @@ async fn block_spends(
     })))
 }
 
-
-
 #[tokio::main]
 async fn main() -> ClientResult<()> {
     println!("Starting CircuitDAO Wallet SDK RPC...");
@@ -1284,7 +1188,7 @@ async fn main() -> ClientResult<()> {
                     source env.sh set
                     source ../bin/activate
                     exec circuit-scan run --rust http://127.0.0.1:8090
-                    "#
+                    "#,
                 )
                 .env("ROOT_DIR", &scan_root)
                 .stdout(Stdio::inherit())
@@ -1323,8 +1227,8 @@ async fn main() -> ClientResult<()> {
                     cd "$ROOT_DIR"
                     source env.sh set
                     source ../bin/activate
-                    exec circuit-scan serve
-                    "#
+                    exec circuit-scan serve --host 127.0.0.1 --port 8080
+                    "#,
                 )
                 .env("ROOT_DIR", &serve_root)
                 .stdout(Stdio::inherit())
