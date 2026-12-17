@@ -50,8 +50,8 @@ log = logging.getLogger(__name__)
 SECONDS_PER_DAY = 86400
 REORG_CHECK_DEPTH = 10
 REORG_SAFETY_BUFFER = 10
-BLOCKS_TO_FETCH = 100
-SPENDS_FETCH_CONCURRENCY = 20
+BLOCKS_TO_FETCH = 3000
+SPENDS_FETCH_CONCURRENCY = 10
 
 
 async def _fetch_block_spends(client: FullNodeRpcClient, header_hash: bytes32, sem: asyncio.Semaphore):

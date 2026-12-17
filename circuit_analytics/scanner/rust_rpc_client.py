@@ -51,13 +51,17 @@ class RustRpcClient:
                         body = await response.text()
 
                         if attempt == retries:
-                            response.raise_for_status()
+                            raise RuntimeError(
+                                f"Rust RPC {endpoint} failed after "
+                                f"{retries + 1} attempts. "
+                                f"HTTP {response.status}: {body}"
+                            )
 
                         delay = 2 ** attempt
 
                         print(
                             f"Rust RPC {endpoint} returned "
-                            f"HTTP {response.status}. "
+                            f"HTTP {response.status}: {body}. "
                             f"Retrying in {delay}s "
                             f"(attempt {attempt + 1}/{retries + 1})"
                         )
@@ -70,7 +74,7 @@ class RustRpcClient:
 
             except (
                 aiohttp.ClientConnectionError,
-                asyncio.TimeoutError
+                asyncio.TimeoutError,
             ) as e:
 
                 if attempt == retries:
