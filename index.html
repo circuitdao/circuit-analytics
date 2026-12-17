@@ -397,17 +397,25 @@ function calculateDailyChanges(rows) {
         const current = rows[i];
         const previous = rows[i - 1];
 
+        const supplyCurrent = Number(current.byc_in_circulation);
+        const supplyPrevious = Number(previous.byc_in_circulation);
+
+        const savingsCurrent = Number(current.savings_balance);
+        const savingsPrevious = Number(previous.savings_balance);
+
+        if (
+            !Number.isFinite(supplyCurrent) ||
+            !Number.isFinite(supplyPrevious) ||
+            !Number.isFinite(savingsCurrent) ||
+            !Number.isFinite(savingsPrevious)
+        ) continue;
+
         results.push({
             date: new Date(Number(current.timestamp) * 1000)
                 .toISOString().slice(0, 10),
 
-            supply_change:
-                (Number(current.byc_in_circulation) -
-                 Number(previous.byc_in_circulation)) / 1000,
-
-            savings_change:
-                (Number(current.savings_balance) -
-                 Number(previous.savings_balance)) / 1000
+            supply_change: (supplyCurrent - supplyPrevious) / 1000,
+            savings_change: (savingsCurrent - savingsPrevious) / 1000
         });
     }
 
