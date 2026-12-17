@@ -45,13 +45,16 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use std::process::Stdio;
+use tokio::process::Command;
+
 type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const MAX_PEERS: usize = 30;
 const MAX_CONCURRENT_PUZZLE_REQUESTS: usize = 30;
 const MAX_CONSECUTIVE_REJECTIONS: usize = 5;
 const MAX_CONCURRENT_HEADER_REQUESTS: usize = 30;
-const HEADER_CHUNK_SIZE: u32 = 100;
+const HEADER_CHUNK_SIZE: u32 = 30;
 
 const PEER_CONNECT_TIMEOUT: u64 = 20;
 const PEER_RECONNECT_DELAY: u64 = 10;
@@ -1234,6 +1237,8 @@ async fn block_spends(
     })))
 }
 
+
+
 #[tokio::main]
 async fn main() -> ClientResult<()> {
     println!("Starting CircuitDAO Wallet SDK RPC...");
@@ -1253,12 +1258,106 @@ async fn main() -> ClientResult<()> {
         .with_state(state);
 
     let address = "127.0.0.1:8090";
-
     let listener = tokio::net::TcpListener::bind(address).await?;
 
     println!("RPC server listening on http://{address}");
 
-    axum::serve(listener, app).await?;
+    // Find repository root (one directory above node/)
+    let root_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("Could not find repository root")
+        .canonicalize()?;
+
+    // Start circuit-scan run supervisor
+    let scan_root = root_dir.clone();
+
+    let scan_task = tokio::spawn(async move {
+        loop {
+            println!("Starting circuit-scan run...");
+
+            let result = Command::new("bash")
+                .arg("-c")
+                .arg(
+                    r#"
+                    set -e
+                    cd "$ROOT_DIR"
+                    source env.sh set
+                    source ../bin/activate
+                    exec circuit-scan run --rust http://127.0.0.1:8090
+                    "#
+                )
+                .env("ROOT_DIR", &scan_root)
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .status()
+                .await;
+
+            match result {
+                Ok(status) => {
+                    eprintln!("circuit-scan run exited: {status}");
+                }
+                Err(e) => {
+                    eprintln!("Failed to start circuit-scan run: {e}");
+                }
+            }
+
+            eprintln!("Restarting circuit-scan run in 5 seconds...");
+            sleep(Duration::from_secs(5)).await;
+        }
+    });
+
+    // Start circuit-scan serve supervisor
+    let serve_root = root_dir.clone();
+
+    let serve_task = tokio::spawn(async move {
+        loop {
+            println!("Starting circuit-scan serve...");
+
+            let result = Command::new("bash")
+                .arg("-c")
+                .arg(
+                    r#"
+                    set -e
+                    cd "$ROOT_DIR"
+                    source env.sh set
+                    source ../bin/activate
+                    exec circuit-scan serve
+                    "#
+                )
+                .env("ROOT_DIR", &serve_root)
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .status()
+                .await;
+
+            match result {
+                Ok(status) => {
+                    eprintln!("circuit-scan serve exited: {status}");
+                }
+                Err(e) => {
+                    eprintln!("Failed to start circuit-scan serve: {e}");
+                }
+            }
+
+            eprintln!("Restarting circuit-scan serve in 5 seconds...");
+            sleep(Duration::from_secs(5)).await;
+        }
+    });
+
+    println!("Started scanner and API supervisors.");
+
+    // Run RPC server
+    let result = axum::serve(listener, app).await;
+
+    // Stop background supervisors if RPC server exits
+    scan_task.abort();
+    serve_task.abort();
+
+    result?;
 
     Ok(())
 }
