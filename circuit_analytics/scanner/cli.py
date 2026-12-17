@@ -16,12 +16,19 @@ from pathlib import Path
 import ssl
 
 
-async def _make_client():
+
+async def _make_client(rust_url=None):
+    if rust_url:
+        from circuit_analytics.scanner.rust_rpc_client import RustRpcClient
+        return RustRpcClient(rust_url)
+
     from chia.full_node.full_node_rpc_client import FullNodeRpcClient
     from chia.util.config import load_config
     from chia_rs.sized_ints import uint16
 
-    root_path = Path(os.environ.get("CHIA_ROOT", Path.home() / ".chia" / "mainnet"))
+    root_path = Path(
+        os.environ.get("CHIA_ROOT", Path.home() / ".chia" / "mainnet")
+    )
     config = load_config(root_path, "config.yaml")
     config["rpc_timeout"] = 600
 
@@ -32,21 +39,20 @@ async def _make_client():
         host = config.get("self_hostname", "127.0.0.1")
         port = config.get("full_node", {}).get("rpc_port", 8555)
 
-    client = await FullNodeRpcClient.create(
+    return await FullNodeRpcClient.create(
         host, uint16(int(port)), root_path, config
     )
 
 
-    client.ssl_context = ssl.create_default_context(
-        cafile="/etc/ssl/certs/ca-certificates.crt"
-    )
-    return client
-
-
-async def _run(db_path: str, max_blocks: int) -> None:
+async def _run(
+    db_path: str,
+    max_blocks: int,
+    rust_address: str | None = None,
+) -> None:
     from circuit_analytics.scanner.block_scanner import scan_blocks
 
-    client = await _make_client()
+    client = await _make_client(rust_address)
+
     try:
         result = await scan_blocks(client, db_path, max_blocks=max_blocks)
         print(
@@ -55,8 +61,11 @@ async def _run(db_path: str, max_blocks: int) -> None:
             f"last_height={result['last_height']}"
         )
     finally:
-        client.close()
-        await client.await_closed()
+        if rust_address:
+            await client.close()
+        else:
+            client.close()
+            await client.await_closed()
 
 
 def main() -> None:
@@ -75,6 +84,13 @@ def main() -> None:
     run_p.add_argument("--max-blocks", type=int, default=None)
     run_p.add_argument("--db", default=os.environ.get("DB_PATH", str(Path.home() / ".circuit" / "analytics.db")))
 
+    run_p.add_argument(
+        "--rust",
+        metavar="ADDRESS",
+        default=None,
+        help="Use Rust RPC server instead of Chia full node (HOST:PORT)",
+    )
+
     args = parser.parse_args()
 
     if args.command == "serve":
@@ -88,4 +104,8 @@ def main() -> None:
         )
 
     elif args.command == "run":
-        asyncio.run(_run(args.db, args.max_blocks))
+        asyncio.run(_run(
+        args.db,
+        args.max_blocks,
+        args.rust,
+    ))

@@ -1,0 +1,837 @@
+
+use std::{
+    collections::HashMap,
+    error::Error,
+    io,
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+use axum::{
+    extract::{Query, State},
+    http::StatusCode,
+    routing::get,
+    Json, Router,
+};
+
+use chia_wallet_sdk::{
+    chia::{
+        protocol::{
+            CoinSpend,
+            ChiaProtocolMessage,
+            NewPeakWallet,
+            RequestAdditions,
+            RespondAdditions,
+            RejectAdditionsRequest,
+            RequestRemovals,
+            RespondRemovals,
+            RejectRemovalsRequest,
+            RequestBlockHeaders,
+            RespondBlockHeaders,
+            RejectBlockHeaders,
+        },
+        traits::Streamable,
+    },
+    client::{
+        Network,
+        Peer,
+        PeerOptions,
+        connect_peer,
+        create_rustls_connector,
+        load_ssl_cert,
+    },
+    prelude::Bytes32,
+};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::{
+    sync::{Mutex, RwLock},
+    time::{sleep, timeout},
+};
+
+type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
+
+const MAX_PEERS: usize = 10;
+const PEER_CONNECT_TIMEOUT: u64 = 20;
+const PEER_RECONNECT_DELAY: u64 = 10;
+
+#[derive(Clone)]
+struct Peak {
+    height: u32,
+    weight: u128,
+    header_hash: String,
+}
+
+struct PeerSlot {
+    address: SocketAddr,
+    peer: Mutex<Option<Peer>>,
+    connected: AtomicBool,
+}
+
+struct PeerManager {
+    peers: Vec<Arc<PeerSlot>>,
+    next_peer: AtomicUsize,
+    cert_path: String,
+    key_path: String,
+    peak: Arc<RwLock<Peak>>,
+}
+
+pub struct FullNodeRpcClient {
+    manager: Arc<PeerManager>,
+    peak: Arc<RwLock<Peak>>,
+    headers: Arc<RwLock<HashMap<String, u32>>>,
+}
+
+impl PeerManager {
+    async fn connect_slot(
+        self: &Arc<Self>,
+        slot: Arc<PeerSlot>,
+    ) -> ClientResult<()> {
+        let cert = load_ssl_cert(
+            &self.cert_path,
+            &self.key_path,
+        )?;
+
+        let connector = create_rustls_connector(&cert)?;
+
+        println!("Connecting to {}...", slot.address);
+
+        let connection = timeout(
+            Duration::from_secs(PEER_CONNECT_TIMEOUT),
+            connect_peer(
+                "mainnet".to_string(),
+                connector,
+                slot.address,
+                PeerOptions::default(),
+            ),
+        )
+        .await
+        .map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Peer connection timed out: {e}"),
+            )
+        })??;
+
+        let (peer, mut receiver) = connection;
+
+        {
+            let mut current = slot.peer.lock().await;
+
+            if let Some(old_peer) = current.take() {
+                let _ = old_peer.close().await;
+            }
+
+            *current = Some(peer);
+        }
+
+        slot.connected.store(true, Ordering::SeqCst);
+
+        println!("Peer connected: {}", slot.address);
+
+        let slot_rx = slot.clone();
+        let peak_rx = self.peak.clone();
+
+        tokio::spawn(async move {
+            while let Some(message) = receiver.recv().await {
+                if message.msg_type == NewPeakWallet::msg_type() {
+                    match NewPeakWallet::from_bytes(
+                        message.data.as_ref(),
+                    ) {
+                        Ok(new_peak) => {
+                            let mut peak = peak_rx.write().await;
+
+                            if new_peak.weight >= peak.weight {
+                                peak.height = new_peak.height;
+                                peak.weight = new_peak.weight;
+                                peak.header_hash =
+                                    hex::encode(new_peak.header_hash);
+                            }
+                        }
+
+                        Err(e) => {
+                            eprintln!(
+                                "Failed to decode peak from {}: {}",
+                                slot_rx.address,
+                                e
+                            );
+                        }
+                    }
+                }
+            }
+
+            slot_rx.connected.store(false, Ordering::SeqCst);
+
+            eprintln!(
+                "Peer disconnected: {}",
+                slot_rx.address
+            );
+        });
+
+        Ok(())
+    }
+
+    async fn reconnect_loop(
+        self: Arc<Self>,
+        slot: Arc<PeerSlot>,
+    ) {
+        loop {
+            if slot.connected.load(Ordering::SeqCst) {
+                sleep(Duration::from_secs(5)).await;
+                continue;
+            }
+
+            // Remove and close the old connection.
+            if let Some(peer) = slot.peer.lock().await.take() {
+                let _ = peer.close().await;
+            }
+
+            eprintln!(
+                "Attempting to reconnect to {}",
+                slot.address
+            );
+
+            match self.connect_slot(slot.clone()).await {
+                Ok(()) => {
+                    println!(
+                        "Reconnected to {}",
+                        slot.address
+                    );
+                }
+
+                Err(e) => {
+                    eprintln!(
+                        "Reconnect failed for {}: {}",
+                        slot.address,
+                        e
+                    );
+
+                    sleep(Duration::from_secs(
+                        PEER_RECONNECT_DELAY,
+                    )).await;
+                }
+            }
+        }
+    }
+
+    fn select_peer(&self) -> Option<Arc<PeerSlot>> {
+        let count = self.peers.len();
+
+        if count == 0 {
+            return None;
+        }
+
+        for _ in 0..count {
+            let index = self.next_peer.fetch_add(
+                1,
+                Ordering::Relaxed,
+            ) % count;
+
+            let slot = &self.peers[index];
+
+            if slot.connected.load(Ordering::SeqCst) {
+                return Some(slot.clone());
+            }
+        }
+
+        None
+    }
+
+    fn connected_count(&self) -> usize {
+        self.peers
+            .iter()
+            .filter(|slot| {
+                slot.connected.load(Ordering::SeqCst)
+            })
+            .count()
+    }
+}
+
+impl FullNodeRpcClient {
+    pub async fn connect(
+        cert_path: &str,
+        key_path: &str,
+    ) -> ClientResult<Self> {
+        println!("Discovering Chia mainnet peers...");
+
+        let network = Network::default_mainnet();
+
+        let addresses: Vec<SocketAddr> = timeout(
+            Duration::from_secs(15),
+            network.lookup_all(Duration::from_secs(5), 2),
+        )
+        .await
+        .map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                e.to_string(),
+            )
+        })?;
+
+        let mut unique_addresses = Vec::new();
+
+        for address in addresses.into_iter().filter(|a| a.is_ipv4()) {
+            if !unique_addresses.contains(&address) {
+                unique_addresses.push(address);
+            }
+
+            if unique_addresses.len() >= MAX_PEERS {
+                break;
+            }
+        }
+
+        if unique_addresses.is_empty() {
+            return Err(
+                io::Error::other("No IPv4 peers discovered").into()
+            );
+        }
+
+        let peak = Arc::new(RwLock::new(Peak {
+            height: 0,
+            weight: 0,
+            header_hash: String::new(),
+        }));
+
+        let peers: Vec<Arc<PeerSlot>> = unique_addresses
+            .into_iter()
+            .map(|address| {
+                Arc::new(PeerSlot {
+                    address,
+                    peer: Mutex::new(None),
+                    connected: AtomicBool::new(false),
+                })
+            })
+            .collect();
+
+        let manager = Arc::new(PeerManager {
+            peers,
+            next_peer: AtomicUsize::new(0),
+            cert_path: cert_path.to_string(),
+            key_path: key_path.to_string(),
+            peak: peak.clone(),
+        });
+
+        // Initial connection attempts.
+        for slot in &manager.peers {
+            if let Err(e) = manager.connect_slot(slot.clone()).await {
+                eprintln!(
+                    "Initial connection failed for {}: {}",
+                    slot.address,
+                    e
+                );
+            }
+
+            // Start a reconnect task for every peer slot.
+            let manager_clone = manager.clone();
+            let slot_clone = slot.clone();
+
+            tokio::spawn(async move {
+                manager_clone
+                    .reconnect_loop(slot_clone)
+                    .await;
+            });
+        }
+
+        println!(
+            "Peer manager started: {}/{} connected",
+            manager.connected_count(),
+            manager.peers.len()
+        );
+
+        Ok(Self {
+            manager,
+            peak,
+            headers: Arc::new(RwLock::new(HashMap::new())),
+        })
+    }
+
+    pub async fn get_block_headers(
+        &self,
+        start_height: u32,
+        end_height: u32,
+    ) -> ClientResult<RespondBlockHeaders> {
+        if end_height <= start_height {
+            return Err(
+                io::Error::other("Invalid height range").into()
+            );
+        }
+
+        let slot = self.manager.select_peer().ok_or_else(|| {
+            io::Error::other("No healthy peers available")
+        })?;
+
+        let request = RequestBlockHeaders {
+            start_height,
+            end_height: end_height - 1,
+            return_filter: false,
+        };
+
+        let guard = slot.peer.lock().await;
+
+        let peer = guard.as_ref().ok_or_else(|| {
+            io::Error::other("Peer connection unavailable")
+        })?;
+
+        let result = timeout(
+            Duration::from_secs(60),
+            peer.request_fallible::<
+                RespondBlockHeaders,
+                RejectBlockHeaders,
+                RequestBlockHeaders,
+            >(request),
+        )
+        .await;
+
+        let response = match result {
+            Ok(Ok(response)) => response,
+
+            Ok(Err(e)) => {
+                slot.connected.store(false, Ordering::SeqCst);
+                return Err(e.into());
+            }
+
+            Err(e) => {
+                slot.connected.store(false, Ordering::SeqCst);
+
+                return Err(
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        e.to_string(),
+                    )
+                    .into()
+                );
+            }
+        };
+
+        response.map_err(|e| {
+            io::Error::other(
+                format!("Headers rejected: {e:?}")
+            )
+            .into()
+        })
+    }
+
+    pub async fn get_block_additions(
+        &self,
+        height: u32,
+        header_hash: Bytes32,
+    ) -> ClientResult<RespondAdditions> {
+        let slot = self.manager.select_peer().ok_or_else(|| {
+            io::Error::other("No healthy peers available")
+        })?;
+
+        let request = RequestAdditions {
+            height,
+            header_hash: Some(header_hash),
+            puzzle_hashes: None,
+        };
+
+        let guard = slot.peer.lock().await;
+
+        let peer = guard.as_ref().ok_or_else(|| {
+            io::Error::other("Peer connection unavailable")
+        })?;
+
+        let result = timeout(
+            Duration::from_secs(60),
+            peer.request_fallible::<
+                RespondAdditions,
+                RejectAdditionsRequest,
+                RequestAdditions,
+            >(request),
+        )
+        .await;
+
+        let response = match result {
+            Ok(Ok(response)) => response,
+
+            Ok(Err(e)) => {
+                slot.connected.store(false, Ordering::SeqCst);
+                return Err(e.into());
+            }
+
+            Err(e) => {
+                slot.connected.store(false, Ordering::SeqCst);
+
+                return Err(
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        e.to_string(),
+                    )
+                    .into()
+                );
+            }
+        };
+
+        response.map_err(|e| {
+            io::Error::other(
+                format!("Additions rejected: {e:?}")
+            )
+            .into()
+        })
+    }
+
+    pub async fn get_block_removals(
+        &self,
+        height: u32,
+        header_hash: Bytes32,
+    ) -> ClientResult<RespondRemovals> {
+        let slot = self.manager.select_peer().ok_or_else(|| {
+            io::Error::other("No healthy peers available")
+        })?;
+
+        let request = RequestRemovals {
+            height,
+            header_hash,
+            coin_names: None,
+        };
+
+        let guard = slot.peer.lock().await;
+
+        let peer = guard.as_ref().ok_or_else(|| {
+            io::Error::other("Peer connection unavailable")
+        })?;
+
+        let result = timeout(
+            Duration::from_secs(60),
+            peer.request_fallible::<
+                RespondRemovals,
+                RejectRemovalsRequest,
+                RequestRemovals,
+            >(request),
+        )
+        .await;
+
+        let response = match result {
+            Ok(Ok(response)) => response,
+
+            Ok(Err(e)) => {
+                slot.connected.store(false, Ordering::SeqCst);
+                return Err(e.into());
+            }
+
+            Err(e) => {
+                slot.connected.store(false, Ordering::SeqCst);
+
+                return Err(
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        e.to_string(),
+                    )
+                    .into()
+                );
+            }
+        };
+
+        response.map_err(|e| {
+            io::Error::other(
+                format!("Removals rejected: {e:?}")
+            )
+            .into()
+        })
+    }
+
+    pub async fn get_blockchain_state(&self) -> Value {
+        let peak = self.peak.read().await;
+
+        json!({
+            "peak": {
+                "height": peak.height,
+                "weight": peak.weight.to_string(),
+                "header_hash": peak.header_hash
+            },
+            "peers": {
+                "connected": self.manager.connected_count(),
+                "total": self.manager.peers.len()
+            }
+        })
+    }
+
+    pub async fn get_peer_status(&self) -> Value {
+        let peers: Vec<Value> = self.manager.peers
+            .iter()
+            .map(|slot| {
+                json!({
+                    "address": slot.address.to_string(),
+                    "connected": slot.connected.load(Ordering::SeqCst)
+                })
+            })
+            .collect();
+
+        json!({
+            "connected": self.manager.connected_count(),
+            "total": self.manager.peers.len(),
+            "peers": peers
+        })
+    }
+
+    pub async fn get_block_records(
+        &self,
+        start_height: u32,
+        end_height: u32,
+    ) -> ClientResult<Vec<Value>> {
+        let headers = self
+            .get_block_headers(start_height, end_height)
+            .await?;
+
+        let mut records = Vec::new();
+        let mut cache = self.headers.write().await;
+
+        for header in headers.header_blocks {
+            let height = header.reward_chain_block.height;
+
+            let timestamp = header
+                .foliage_transaction_block
+                .as_ref()
+                .map(|block| block.timestamp)
+                .unwrap_or(0);
+
+            let foliage_bytes = header
+                .foliage
+                .to_bytes()
+                .map_err(|e| {
+                    io::Error::other(
+                        format!("Foliage serialization failed: {e}")
+                    )
+                })?;
+
+            let hash = hex::encode(
+                Sha256::digest(&foliage_bytes)
+            );
+
+            cache.insert(hash.clone(), height);
+
+            records.push(json!({
+                "height": height,
+                "timestamp": timestamp,
+                "header_hash": hash
+            }));
+        }
+
+        Ok(records)
+    }
+
+    pub async fn get_block_spends(
+        &self,
+        header_hash: &str,
+    ) -> ClientResult<Vec<String>> {
+        let height = self
+            .headers
+            .read()
+            .await
+            .get(header_hash)
+            .copied()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Header hash not cached. Request block records first.",
+                )
+            })?;
+
+        let hash_bytes = hex::decode(header_hash)?;
+
+        let hash = Bytes32::try_from(hash_bytes.as_slice())
+            .map_err(|_| {
+                io::Error::other("Invalid header hash")
+            })?;
+
+        let removals = self
+            .get_block_removals(height, hash)
+            .await?;
+
+        let mut spends = Vec::new();
+
+        for (_, coin) in removals.coins {
+            let Some(coin) = coin else {
+                continue;
+            };
+
+            let slot = self.manager.select_peer().ok_or_else(|| {
+                io::Error::other("No healthy peers available")
+            })?;
+
+            let guard = slot.peer.lock().await;
+
+            let peer = guard.as_ref().ok_or_else(|| {
+                io::Error::other("Peer connection unavailable")
+            })?;
+
+            let result = timeout(
+                Duration::from_secs(30),
+                peer.request_puzzle_and_solution(
+                    coin.coin_id(),
+                    height,
+                ),
+            )
+            .await;
+
+            let response = match result {
+                Ok(Ok(response)) => response,
+
+                Ok(Err(e)) => {
+                    slot.connected.store(false, Ordering::SeqCst);
+                    return Err(e.into());
+                }
+
+                Err(e) => {
+                    slot.connected.store(false, Ordering::SeqCst);
+
+                    return Err(
+                        io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            e.to_string(),
+                        )
+                        .into()
+                    );
+                }
+            };
+
+            let puzzle_solution = response.map_err(|e| {
+                io::Error::other(
+                    format!("Puzzle solution rejected: {e:?}")
+                )
+            })?;
+
+            let spend = CoinSpend {
+                coin,
+                puzzle_reveal: puzzle_solution.puzzle,
+                solution: puzzle_solution.solution,
+            };
+
+            let bytes = spend.to_bytes().map_err(|e| {
+                io::Error::other(
+                    format!("CoinSpend serialization failed: {e}")
+                )
+            })?;
+
+            spends.push(hex::encode(bytes.as_slice()));
+        }
+
+        Ok(spends)
+    }
+
+    pub async fn close(&self) -> ClientResult<()> {
+        for slot in &self.manager.peers {
+            slot.connected.store(false, Ordering::SeqCst);
+
+            if let Some(peer) = slot.peer.lock().await.take() {
+                peer.close().await?;
+            }
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct AppState {
+    client: Arc<FullNodeRpcClient>,
+}
+
+async fn health() -> Json<Value> {
+    Json(json!({
+        "success": true,
+        "service": "circuit-wallet-sdk-rpc"
+    }))
+}
+
+async fn peer_status(
+    State(state): State<AppState>,
+) -> Json<Value> {
+    Json(state.client.get_peer_status().await)
+}
+
+#[derive(Deserialize)]
+struct BlockRange {
+    start_height: u32,
+    end_height: u32,
+}
+
+async fn blockchain_state(
+    State(state): State<AppState>,
+) -> Json<Value> {
+    Json(state.client.get_blockchain_state().await)
+}
+
+async fn block_records(
+    State(state): State<AppState>,
+    Query(q): Query<BlockRange>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    if q.end_height <= q.start_height {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid height range".into(),
+        ));
+    }
+
+    let records = state
+        .client
+        .get_block_records(q.start_height, q.end_height)
+        .await
+        .map_err(|e| {
+            (StatusCode::BAD_GATEWAY, e.to_string())
+        })?;
+
+    Ok(Json(json!(records)))
+}
+
+#[derive(Deserialize)]
+struct SpendsQuery {
+    header_hash: String,
+}
+
+async fn block_spends(
+    State(state): State<AppState>,
+    Query(q): Query<SpendsQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let spends = state
+        .client
+        .get_block_spends(&q.header_hash)
+        .await
+        .map_err(|e| {
+            (StatusCode::BAD_GATEWAY, e.to_string())
+        })?;
+
+    Ok(Json(json!({
+        "coin_spends": spends
+    })))
+}
+
+#[tokio::main]
+async fn main() -> ClientResult<()> {
+    println!("Starting CircuitDAO Wallet SDK RPC...");
+
+    let client = FullNodeRpcClient::connect(
+        "wallet.crt",
+        "wallet.key",
+    )
+    .await?;
+
+    let state = AppState {
+        client: Arc::new(client),
+    };
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/peer_status", get(peer_status))
+        .route("/get_blockchain_state", get(blockchain_state))
+        .route("/get_block_records", get(block_records))
+        .route("/get_block_spends", get(block_spends))
+        .with_state(state);
+
+    let address = "127.0.0.1:8090";
+
+    let listener = tokio::net::TcpListener::bind(address).await?;
+
+    println!("RPC server listening on http://{address}");
+
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
