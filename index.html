@@ -391,31 +391,39 @@ async function fetchStatutes() {
 }
 
 function calculateDailyChanges(rows) {
+    const dailySnapshots = new Map();
+
+    // Keep the latest snapshot for each calendar day
+    for (const row of rows) {
+        const timestamp = Number(row.timestamp);
+
+        if (!Number.isFinite(timestamp)) continue;
+
+        const date = new Date(timestamp * 1000)
+            .toISOString().slice(0, 10);
+
+        dailySnapshots.set(date, row);
+    }
+
+    const days = [...dailySnapshots.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]));
+
     const results = [];
 
-    for (let i = 1; i < rows.length; i++) {
-        const current = rows[i];
-        const previous = rows[i - 1];
-
-        const supplyCurrent = Number(current.byc_in_circulation);
-        const supplyPrevious = Number(previous.byc_in_circulation);
-
-        const savingsCurrent = Number(current.savings_balance);
-        const savingsPrevious = Number(previous.savings_balance);
-
-        if (
-            !Number.isFinite(supplyCurrent) ||
-            !Number.isFinite(supplyPrevious) ||
-            !Number.isFinite(savingsCurrent) ||
-            !Number.isFinite(savingsPrevious)
-        ) continue;
+    for (let i = 1; i < days.length; i++) {
+        const [date, current] = days[i];
+        const previous = days[i - 1][1];
 
         results.push({
-            date: new Date(Number(current.timestamp) * 1000)
-                .toISOString().slice(0, 10),
+            date,
 
-            supply_change: (supplyCurrent - supplyPrevious) / 1000,
-            savings_change: (savingsCurrent - savingsPrevious) / 1000
+            supply_change:
+                (Number(current.byc_in_circulation) -
+                 Number(previous.byc_in_circulation)) / 1000,
+
+            savings_change:
+                (Number(current.savings_balance) -
+                 Number(previous.savings_balance)) / 1000
         });
     }
 
