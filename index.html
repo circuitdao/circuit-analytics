@@ -235,10 +235,17 @@ table td:first-child {
             <label for="api">API source</label>
 
             <div class="api-actions">
-                <select id="api">
-                    <option value="http://localhost:8080">Localhost</option>
-                    <option value="https://circuit-api-proxy.jakeberger92.workers.dev/" selected>Circuit API</option>
-                </select>
+                <div class="api-actions">
+                    <select id="api">
+                        <option value="http://localhost:8080">Localhost</option>
+                        <option value="https://circuit-api-proxy.jakeberger92.workers.dev/" selected>
+                            Circuit API
+                        </option>
+                        <option value="https://circuit-api-proxy.jakeberger92.workers.dev/debian">
+                            Debian API
+                        </option>
+                    </select>
+                </div>
 
                 <button id="reload">Refresh</button>
             </div>
