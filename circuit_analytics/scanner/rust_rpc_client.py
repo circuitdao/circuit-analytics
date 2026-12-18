@@ -122,6 +122,19 @@ class RustRpcClient:
             for spend in data["coin_spends"]
         ]
 
+    async def get_block_timestamp(self, height):
+        blocks = await self.get_block_records(height, height + 1)
+
+        block = next(
+            (b for b in blocks if b.height == height),
+            None
+        )
+
+        if block is None:
+            raise RuntimeError(f"Block {height} not found in RPC response")
+
+        return block.timestamp
+
     async def get_coin_record_by_name(self, coin_name):
         if isinstance(coin_name, bytes):
             coin_name = coin_name.hex()
@@ -130,7 +143,16 @@ class RustRpcClient:
             "get_coin_record_by_name",
             {"name": str(coin_name)},
         )
-        return to_attrdict(data)
+
+        record = to_attrdict(data)
+
+        # Retrieve the creation block timestamp
+        record.timestamp = await self.get_block_timestamp(
+            record.confirmed_block_index
+        )
+
+        return record
+
 
     async def close(self):
         await self.session.close()

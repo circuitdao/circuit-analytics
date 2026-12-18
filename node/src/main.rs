@@ -21,8 +21,9 @@ use chia_wallet_sdk::{
     chia::{
         protocol::{
             ChiaProtocolMessage, Coin, CoinSpend, NewPeakWallet, RejectAdditionsRequest,
-            RejectBlockHeaders, RejectRemovalsRequest, RequestAdditions, RequestBlockHeaders,
-            RequestRemovals, RespondAdditions, RespondBlockHeaders, RespondRemovals,
+            RejectBlockHeaders, RejectCoinState, RejectRemovalsRequest, RequestAdditions,
+            RequestBlockHeaders, RequestCoinState, RequestRemovals, RespondAdditions,
+            RespondBlockHeaders, RespondCoinState, RespondRemovals,
         },
         traits::Streamable,
     },
@@ -67,6 +68,7 @@ struct PeerSlot {
     busy: AtomicBool,
     generation: AtomicU64,
     rejections: AtomicUsize,
+    peak: RwLock<Option<Peak>>,
 }
 
 // Holds a peer exclusively until the reservation is dropped.
@@ -230,6 +232,10 @@ impl PeerManager {
         slot.connected.store(true, Ordering::SeqCst);
         slot.rejections.store(0, Ordering::SeqCst);
 
+        // A new connection must announce its own peak before it is used
+        // for requests that require a chain-state anchor.
+        *slot.peak.write().await = None;
+
         println!("Peer connected: {}", address);
 
         let slot_rx = slot.clone();
@@ -240,12 +246,33 @@ impl PeerManager {
                 if message.msg_type == NewPeakWallet::msg_type() {
                     match NewPeakWallet::from_bytes(message.data.as_ref()) {
                         Ok(new_peak) => {
-                            let mut peak = peak_rx.write().await;
+                            let peer_peak = Peak {
+                                height: new_peak.height,
+                                weight: new_peak.weight,
+                                header_hash: hex::encode(new_peak.header_hash),
+                            };
 
-                            if new_peak.weight >= peak.weight {
-                                peak.height = new_peak.height;
-                                peak.weight = new_peak.weight;
-                                peak.header_hash = hex::encode(new_peak.header_hash);
+                            // Save the peak announced by this specific peer.
+                            {
+                                let mut peak = slot_rx.peak.write().await;
+
+                                if peak
+                                    .as_ref()
+                                    .map_or(true, |current| peer_peak.weight >= current.weight)
+                                {
+                                    *peak = Some(peer_peak.clone());
+                                }
+                            }
+
+                            // Also maintain the global peak for status reporting.
+                            {
+                                let mut peak = peak_rx.write().await;
+
+                                if peer_peak.weight >= peak.weight {
+                                    peak.height = peer_peak.height;
+                                    peak.weight = peer_peak.weight;
+                                    peak.header_hash = peer_peak.header_hash.clone();
+                                }
                             }
                         }
 
@@ -429,6 +456,7 @@ impl FullNodeRpcClient {
                     busy: AtomicBool::new(false),
                     generation: AtomicU64::new(0),
                     rejections: AtomicUsize::new(0),
+                    peak: RwLock::new(None),
                 })
             })
             .collect();
@@ -578,6 +606,88 @@ impl FullNodeRpcClient {
             }
             Err(e) => Err(io::Error::other(format!("Additions rejected: {e:?}")).into()),
         }
+    }
+
+    pub async fn get_coin_record_by_name(&self, coin_id: &str) -> ClientResult<Option<Value>> {
+        // Decode coin ID.
+        let coin_bytes = hex::decode(coin_id)?;
+
+        let coin_id_bytes = Bytes32::try_from(coin_bytes.as_slice())
+            .map_err(|_| io::Error::other("Invalid coin ID"))?;
+
+        // Reserve a connected peer before selecting the peak.
+        let reservation = self.manager.acquire_peer().await?;
+        let slot = reservation.slot.clone();
+
+        // Use the peak announced by this specific peer
+        let genesis_challenge = std::env::var("GENESIS_CHALLENGE")
+            .map_err(|_| io::Error::other("GENESIS_CHALLENGE is not set"))?;
+
+        let genesis_bytes = hex::decode(genesis_challenge)?;
+        let genesis_challenge = Bytes32::try_from(genesis_bytes.as_slice())
+            .map_err(|_| io::Error::other("Invalid genesis challenge"))?;
+
+        let guard = slot.peer.lock().await;
+
+        let peer = guard
+            .as_ref()
+            .ok_or_else(|| io::Error::other("Peer connection unavailable"))?;
+
+        // Request the coin state using this peer's own peak hash.
+        let request = RequestCoinState {
+            coin_ids: vec![coin_id_bytes],
+            previous_height: None,
+            header_hash: genesis_challenge,
+            subscribe: false,
+        };
+
+        let result = timeout(
+            Duration::from_secs(30),
+            peer.request_fallible::<RespondCoinState, RejectCoinState, RequestCoinState>(request),
+        )
+        .await;
+
+        let response = match result {
+            Ok(Ok(Ok(response))) => response,
+
+            Ok(Ok(Err(rejection))) => {
+                return Err(io::Error::other(format!("Coin state rejected: {rejection:?}")).into());
+            }
+
+            Ok(Err(error)) => {
+                slot.connected.store(false, Ordering::SeqCst);
+                return Err(error.into());
+            }
+
+            Err(error) => {
+                slot.connected.store(false, Ordering::SeqCst);
+                return Err(io::Error::new(io::ErrorKind::TimedOut, error.to_string()).into());
+            }
+        };
+
+        self.manager.record_success(&slot);
+
+        // Find the requested coin.
+        let state = response
+            .coin_states
+            .into_iter()
+            .find(|state| state.coin.coin_id() == coin_id_bytes);
+
+        let Some(state) = state else {
+            return Ok(None);
+        };
+
+        // Return a JSON representation.
+        Ok(Some(json!({
+            "coin": {
+                "parent_coin_info": hex::encode(state.coin.parent_coin_info),
+                "puzzle_hash": hex::encode(state.coin.puzzle_hash),
+                "amount": state.coin.amount
+            },
+            "confirmed_block_index": state.created_height,
+            "spent_block_index": state.spent_height,
+            "spent": state.spent_height.is_some()
+        })))
     }
 
     // Try different peers if a peer rejects the historical removals request.
@@ -882,12 +992,6 @@ impl FullNodeRpcClient {
             .map(|spend| spend.ok_or_else(|| io::Error::other("Missing puzzle solution result")))
             .collect::<Result<Vec<_>, _>>()?;
 
-        println!(
-            "Fetched {} puzzle solutions at height {}",
-            spends.len(),
-            height
-        );
-
         Ok(spends)
     }
 
@@ -940,14 +1044,6 @@ impl FullNodeRpcClient {
         let concurrency = MAX_CONCURRENT_HEADER_REQUESTS
             .min(self.manager.peers.len())
             .max(1);
-
-        let total_heights = end_height - start_height;
-        let total_chunks = total_heights.div_ceil(HEADER_CHUNK_SIZE);
-
-        println!(
-            "Fetching {} heights in {} chunks with concurrency {}",
-            total_heights, total_chunks, concurrency
-        );
 
         let mut tasks = JoinSet::new();
         let mut records = Vec::new();
@@ -1015,8 +1111,6 @@ impl FullNodeRpcClient {
 
         // Restore chronological order.
         records.sort_by_key(|record| record["height"].as_u64().unwrap_or(0));
-
-        println!("Finished fetching {} block records", records.len());
 
         Ok(records)
     }
@@ -1135,17 +1229,38 @@ async fn block_spends(
     })))
 }
 
-fn circuit_environment(
-    root_dir: &std::path::Path,
-) -> Vec<(String, String)> {
+#[derive(Deserialize)]
+struct CoinRecordQuery {
+    name: String,
+}
+
+async fn coin_record_by_name(
+    State(state): State<AppState>,
+    Query(q): Query<CoinRecordQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let record = state
+        .client
+        .get_coin_record_by_name(&q.name)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+
+    match record {
+        Some(record) => Ok(Json(record)),
+        None => Err((StatusCode::NOT_FOUND, "Coin not found".into())),
+    }
+}
+
+fn circuit_environment(root_dir: &std::path::Path) -> Vec<(String, String)> {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
 
-    let db_path = std::env::var("DB_PATH")
-        .unwrap_or_else(|_| {
-            format!("{}/.circuit/analytics.db", home.trim_end_matches(['/', '\\']))
-        });
+    let db_path = std::env::var("DB_PATH").unwrap_or_else(|_| {
+        format!(
+            "{}/.circuit/analytics.db",
+            home.trim_end_matches(['/', '\\'])
+        )
+    });
 
     let mut env = vec![
         ("DB_PATH".into(), db_path),
@@ -1198,6 +1313,12 @@ async fn main() -> ClientResult<()> {
 
     let circuit_env = circuit_environment(&root_dir);
 
+    unsafe {
+        for (key, value) in &circuit_env {
+            std::env::set_var(key, value);
+        }
+    }
+
     println!("Circuit Analytics environment configured.");
 
     // ---------------------------------------------------------
@@ -1225,11 +1346,7 @@ async fn main() -> ClientResult<()> {
     if !venv_python.exists() {
         println!("Python environment not found. Creating it...");
 
-        let python = if cfg!(windows) {
-            "python"
-        } else {
-            "python3"
-        };
+        let python = if cfg!(windows) { "python" } else { "python3" };
 
         let status = Command::new(python)
             .args(["-m", "venv", "."])
@@ -1238,10 +1355,9 @@ async fn main() -> ClientResult<()> {
             .await?;
 
         if !status.success() {
-            return Err(std::io::Error::other(
-                "Failed to create Python virtual environment",
-            )
-            .into());
+            return Err(
+                std::io::Error::other("Failed to create Python virtual environment").into(),
+            );
         }
 
         println!("Python environment created.");
@@ -1256,21 +1372,17 @@ async fn main() -> ClientResult<()> {
     let status = Command::new(&venv_python)
         .args(["-m", "pip", "install", "-e", "."])
         .current_dir(&root_dir)
-        .status()
+        .output()
         .await?;
 
-    if !status.success() {
-        return Err(std::io::Error::other(
-            "Failed to install Circuit Analytics dependencies",
-        )
-        .into());
+    if !status.status.success() {
+        return Err(
+            std::io::Error::other("Failed to install Circuit Analytics dependencies").into(),
+        );
     }
 
     if !scanner.exists() {
-        return Err(std::io::Error::other(
-            "circuit-scan executable was not installed",
-        )
-        .into());
+        return Err(std::io::Error::other("circuit-scan executable was not installed").into());
     }
 
     println!("Circuit Analytics is ready.");
@@ -1295,6 +1407,7 @@ async fn main() -> ClientResult<()> {
         .route("/get_blockchain_state", get(blockchain_state))
         .route("/get_block_records", get(block_records))
         .route("/get_block_spends", get(block_spends))
+        .route("/get_coin_record_by_name", get(coin_record_by_name))
         .with_state(state);
 
     let address = "127.0.0.1:8090";
@@ -1307,9 +1420,7 @@ async fn main() -> ClientResult<()> {
     // Start RPC server in background
     // ---------------------------------------------------------
 
-    let rpc_task = tokio::spawn(async move {
-        axum::serve(listener, app).await
-    });
+    let rpc_task = tokio::spawn(async move { axum::serve(listener, app).await });
 
     // ---------------------------------------------------------
     // Wait until RPC server is accepting connections
@@ -1325,10 +1436,9 @@ async fn main() -> ClientResult<()> {
             }
             Err(_) => {
                 if rpc_task.is_finished() {
-                    return Err(std::io::Error::other(
-                        "RPC server exited before becoming ready",
-                    )
-                    .into());
+                    return Err(
+                        std::io::Error::other("RPC server exited before becoming ready").into(),
+                    );
                 }
 
                 sleep(Duration::from_millis(250)).await;
@@ -1348,11 +1458,7 @@ async fn main() -> ClientResult<()> {
             println!("Starting circuit-scan run...");
 
             let result = Command::new(&scan_executable)
-                .args([
-                    "run",
-                    "--rust",
-                    "http://127.0.0.1:8090",
-                ])
+                .args(["run", "--rust", "http://127.0.0.1:8090"])
                 .current_dir(&scan_root)
                 .envs(scan_env.iter().cloned())
                 .stdout(Stdio::inherit())
@@ -1389,13 +1495,7 @@ async fn main() -> ClientResult<()> {
             println!("Starting circuit-scan serve...");
 
             let result = Command::new(&serve_executable)
-                .args([
-                    "serve",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    "8080",
-                ])
+                .args(["serve", "--host", "127.0.0.1", "--port", "8080"])
                 .current_dir(&serve_root)
                 .envs(scan_env.iter().cloned())
                 .stdout(Stdio::inherit())
@@ -1433,8 +1533,7 @@ async fn main() -> ClientResult<()> {
 
     println!("RPC server stopped. Shutting down background tasks.");
 
-    rpc_result
-        .map_err(|e| std::io::Error::other(e))??;
+    rpc_result.map_err(|e| std::io::Error::other(e))??;
 
     Ok(())
 }

@@ -50,7 +50,7 @@ log = logging.getLogger(__name__)
 SECONDS_PER_DAY = 86400
 REORG_CHECK_DEPTH = 10
 REORG_SAFETY_BUFFER = 10
-BLOCKS_TO_FETCH = 300
+BLOCKS_TO_FETCH = 100
 SPENDS_FETCH_CONCURRENCY = 10
 
 MAX_SQLITE_INT = 2**63 - 1
@@ -400,7 +400,12 @@ async def scan_blocks(
     Returns:
         Dict with blocks_synced, blocks_with_ops, last_height, last_timestamp
     """
-    db_exists = Path(db_path).exists()
+    db_path = Path(db_path).expanduser()
+
+    db_exists = db_path.exists()
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
     conn = sqlite3.connect(db_path)
     create_tables(conn)
 
