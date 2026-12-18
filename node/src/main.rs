@@ -40,12 +40,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use std::process::Stdio;
-use tokio::process::Command;
-
 type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-const MAX_PEERS: usize = 10;
+const MAX_PEERS: usize = 2;
 const MAX_CONCURRENT_PUZZLE_REQUESTS: usize = 30;
 const MAX_CONSECUTIVE_REJECTIONS: usize = 5;
 const MAX_CONCURRENT_HEADER_REQUESTS: usize = 30;
@@ -836,11 +833,6 @@ impl FullNodeRpcClient {
             .min(self.manager.peers.len())
             .max(1);
 
-        println!(
-            "Fetching {} puzzle solutions at height {} with concurrency {}",
-            total, height, concurrency
-        );
-
         let mut tasks = JoinSet::new();
 
         let mut spends: Vec<Option<String>> = (0..total).map(|_| None).collect();
@@ -1143,15 +1135,159 @@ async fn block_spends(
     })))
 }
 
+fn circuit_environment(
+    root_dir: &std::path::Path,
+) -> Vec<(String, String)> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".to_string());
+
+    let db_path = std::env::var("DB_PATH")
+        .unwrap_or_else(|_| {
+            format!("{}/.circuit/analytics.db", home.trim_end_matches(['/', '\\']))
+        });
+
+    let mut env = vec![
+        ("DB_PATH".into(), db_path),
+        ("BYC_TAIL_HASH".into(), "ae1536f56760e471ad85ead45f00d680ff9cca73b8cc3407be778f1c0c606eac".into()),
+        ("CRT_TAIL_HASH".into(), "ea3ace5525d6aaf6d921b66052afc67da11c820b676de91d61ae1a766c8ce615".into()),
+        ("STATUTES_LAUNCHER_ID".into(), "101d3e673757782c8f8ac1eb3d531c543df899022bf81a427db4199108d4cdb1".into()),
+        ("ANNOUNCER_REGISTRY_LAUNCHER_ID".into(), "01734254bdfb1ec3abfde934bd9ea3b8b19645ee43eff9fea0b8ff51c39a8ae7".into()),
+        ("GENESIS_CHALLENGE".into(), "ccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb".into()),
+        ("CIRCUIT_ANNOUNCER_REGISTRY_CONSTRAINTS".into(), "300000001,99".into()),
+        ("CIRCUIT_APPROVED_MOD_HASHES".into(), "ffa0c092cc686dad5f31cd3c008d2daa3b1bae044bd50c1fd01ca0af96660dc8e391ffa06253104cf7de1bcbbd34cd10897794737db32fcf9d57bfa9bec13c741fb4c8d2ffa081e0cc376e53e97da0ee154992a3554aa679b8818c88dc54b1fb4c2463c0c786ffa02a3922ea385178c37687a958ab9b51d698888ba6bd8782e7b6c97a771b130aa3ffa0faa2ed871f9b4f5f679cf7d4d306d8b13c9ecceb46c7b1d4f9dd8d3e86c0fc7280".into()),
+    ];
+
+    // Preserve optional Chia configuration if supplied by the user.
+    for key in ["CHIA_ROOT", "CHIA_NODES"] {
+        if let Ok(value) = std::env::var(key) {
+            env.push((key.to_string(), value));
+        }
+    }
+
+    // Preserve an explicitly supplied DB_PATH.
+    // Otherwise use the default database location.
+
+    let _ = root_dir;
+
+    env
+}
+
 #[tokio::main]
 async fn main() -> ClientResult<()> {
+    use std::path::Path;
+    use std::process::Stdio;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+    use tokio::process::Command;
+    use tokio::time::sleep;
+
     println!("Starting CircuitDAO Wallet SDK RPC...");
+
+    // ---------------------------------------------------------
+    // Find repository root (one directory above node/)
+    // ---------------------------------------------------------
+
+    let root_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("Could not find repository root")
+        .canonicalize()?;
+
+    println!("Repository: {}", root_dir.display());
+
+    let circuit_env = circuit_environment(&root_dir);
+
+    println!("Circuit Analytics environment configured.");
+
+    // ---------------------------------------------------------
+    // Locate Python virtual environment
+    // Linux/macOS: ./bin/python
+    // Windows:     ./Scripts/python.exe
+    // ---------------------------------------------------------
+
+    let venv_python = if cfg!(windows) {
+        root_dir.join("Scripts").join("python.exe")
+    } else {
+        root_dir.join("bin").join("python")
+    };
+
+    let scanner = if cfg!(windows) {
+        root_dir.join("Scripts").join("circuit-scan.exe")
+    } else {
+        root_dir.join("bin").join("circuit-scan")
+    };
+
+    // ---------------------------------------------------------
+    // Create Python virtual environment if missing
+    // ---------------------------------------------------------
+
+    if !venv_python.exists() {
+        println!("Python environment not found. Creating it...");
+
+        let python = if cfg!(windows) {
+            "python"
+        } else {
+            "python3"
+        };
+
+        let status = Command::new(python)
+            .args(["-m", "venv", "."])
+            .current_dir(&root_dir)
+            .status()
+            .await?;
+
+        if !status.success() {
+            return Err(std::io::Error::other(
+                "Failed to create Python virtual environment",
+            )
+            .into());
+        }
+
+        println!("Python environment created.");
+    }
+
+    // ---------------------------------------------------------
+    // Install Circuit Analytics and dependencies
+    // ---------------------------------------------------------
+
+    println!("Checking Circuit Analytics dependencies...");
+
+    let status = Command::new(&venv_python)
+        .args(["-m", "pip", "install", "-e", "."])
+        .current_dir(&root_dir)
+        .status()
+        .await?;
+
+    if !status.success() {
+        return Err(std::io::Error::other(
+            "Failed to install Circuit Analytics dependencies",
+        )
+        .into());
+    }
+
+    if !scanner.exists() {
+        return Err(std::io::Error::other(
+            "circuit-scan executable was not installed",
+        )
+        .into());
+    }
+
+    println!("Circuit Analytics is ready.");
+
+    // ---------------------------------------------------------
+    // Connect to Chia peers
+    // ---------------------------------------------------------
 
     let client = FullNodeRpcClient::connect("wallet.crt", "wallet.key").await?;
 
     let state = AppState {
         client: Arc::new(client),
     };
+
+    // ---------------------------------------------------------
+    // Build RPC server
+    // ---------------------------------------------------------
 
     let app = Router::new()
         .route("/health", get(health))
@@ -1162,35 +1298,63 @@ async fn main() -> ClientResult<()> {
         .with_state(state);
 
     let address = "127.0.0.1:8090";
+
     let listener = tokio::net::TcpListener::bind(address).await?;
 
-    println!("RPC server listening on http://{address}");
+    println!("Starting RPC server on http://{address}");
 
-    // Find repository root (one directory above node/)
-    let root_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("Could not find repository root")
-        .canonicalize()?;
+    // ---------------------------------------------------------
+    // Start RPC server in background
+    // ---------------------------------------------------------
 
-    // Start circuit-scan run supervisor
+    let rpc_task = tokio::spawn(async move {
+        axum::serve(listener, app).await
+    });
+
+    // ---------------------------------------------------------
+    // Wait until RPC server is accepting connections
+    // ---------------------------------------------------------
+
+    println!("Waiting for RPC server to become ready...");
+
+    loop {
+        match TcpStream::connect(address).await {
+            Ok(_) => {
+                println!("RPC server is accepting connections.");
+                break;
+            }
+            Err(_) => {
+                if rpc_task.is_finished() {
+                    return Err(std::io::Error::other(
+                        "RPC server exited before becoming ready",
+                    )
+                    .into());
+                }
+
+                sleep(Duration::from_millis(250)).await;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // Scanner supervisor
+    // ---------------------------------------------------------
+
     let scan_root = root_dir.clone();
-
+    let scan_executable = scanner.clone();
+    let scan_env = circuit_env.clone();
     let scan_task = tokio::spawn(async move {
         loop {
             println!("Starting circuit-scan run...");
 
-            let result = Command::new("bash")
-                .arg("-c")
-                .arg(
-                    r#"
-                    set -e
-                    cd "$ROOT_DIR"
-                    source env.sh set
-                    source ../bin/activate
-                    exec circuit-scan run --rust http://127.0.0.1:8090
-                    "#,
-                )
-                .env("ROOT_DIR", &scan_root)
+            let result = Command::new(&scan_executable)
+                .args([
+                    "run",
+                    "--rust",
+                    "http://127.0.0.1:8090",
+                ])
+                .current_dir(&scan_root)
+                .envs(scan_env.iter().cloned())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .stdin(Stdio::null())
@@ -1212,25 +1376,28 @@ async fn main() -> ClientResult<()> {
         }
     });
 
-    // Start circuit-scan serve supervisor
+    // ---------------------------------------------------------
+    // API server supervisor
+    // ---------------------------------------------------------
+
     let serve_root = root_dir.clone();
+    let serve_executable = scanner.clone();
+    let scan_env = circuit_env.clone();
 
     let serve_task = tokio::spawn(async move {
         loop {
             println!("Starting circuit-scan serve...");
 
-            let result = Command::new("bash")
-                .arg("-c")
-                .arg(
-                    r#"
-                    set -e
-                    cd "$ROOT_DIR"
-                    source env.sh set
-                    source ../bin/activate
-                    exec circuit-scan serve --host 127.0.0.1 --port 8080
-                    "#,
-                )
-                .env("ROOT_DIR", &serve_root)
+            let result = Command::new(&serve_executable)
+                .args([
+                    "serve",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "8080",
+                ])
+                .current_dir(&serve_root)
+                .envs(scan_env.iter().cloned())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .stdin(Stdio::null())
@@ -1254,14 +1421,20 @@ async fn main() -> ClientResult<()> {
 
     println!("Started scanner and API supervisors.");
 
-    // Run RPC server
-    let result = axum::serve(listener, app).await;
+    // ---------------------------------------------------------
+    // Monitor RPC server
+    // If it exits, stop both supervised processes.
+    // ---------------------------------------------------------
 
-    // Stop background supervisors if RPC server exits
+    let rpc_result = rpc_task.await;
+
     scan_task.abort();
     serve_task.abort();
 
-    result?;
+    println!("RPC server stopped. Shutting down background tasks.");
+
+    rpc_result
+        .map_err(|e| std::io::Error::other(e))??;
 
     Ok(())
 }
