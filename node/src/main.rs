@@ -43,7 +43,7 @@ use tokio::{
 
 type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-const MAX_PEERS: usize = 2;
+const MAX_PEERS: usize = 10;
 const MAX_CONCURRENT_PUZZLE_REQUESTS: usize = 30;
 const MAX_CONSECUTIVE_REJECTIONS: usize = 5;
 const MAX_CONCURRENT_HEADER_REQUESTS: usize = 30;
@@ -1328,15 +1328,15 @@ async fn main() -> ClientResult<()> {
     // ---------------------------------------------------------
 
     let venv_python = if cfg!(windows) {
-        root_dir.join("Scripts").join("python.exe")
+        root_dir.join(".venv/Scripts").join("python.exe")
     } else {
-        root_dir.join("bin").join("python")
+        root_dir.join(".venv/bin").join("python")
     };
 
     let scanner = if cfg!(windows) {
-        root_dir.join("Scripts").join("circuit-scan.exe")
+        root_dir.join(".venv/Scripts").join("circuit-scan.exe")
     } else {
-        root_dir.join("bin").join("circuit-scan")
+        root_dir.join(".venv/bin").join("circuit-scan")
     };
 
     // ---------------------------------------------------------
@@ -1349,7 +1349,7 @@ async fn main() -> ClientResult<()> {
         let python = if cfg!(windows) { "python" } else { "python3" };
 
         let status = Command::new(python)
-            .args(["-m", "venv", "."])
+            .args(["-m", "venv", ".venv"])
             .current_dir(&root_dir)
             .status()
             .await?;
