@@ -50,8 +50,22 @@ log = logging.getLogger(__name__)
 SECONDS_PER_DAY = 86400
 REORG_CHECK_DEPTH = 10
 REORG_SAFETY_BUFFER = 10
-BLOCKS_TO_FETCH = 3000
+BLOCKS_TO_FETCH = 300
 SPENDS_FETCH_CONCURRENCY = 10
+
+MAX_SQLITE_INT = 2**63 - 1
+MIN_SQLITE_INT = -(2**63)
+
+def safe_sqlite_int(value):
+    if value is None:
+        return None
+
+    value = int(value)
+
+    if value > MAX_SQLITE_INT or value < MIN_SQLITE_INT:
+        return None
+
+    return value
 
 
 async def _fetch_block_spends(client: FullNodeRpcClient, header_hash: bytes32, sem: asyncio.Semaphore):
@@ -296,7 +310,8 @@ def _downsample_old_blockstats(conn: sqlite3.Connection, current_timestamp: int)
                 peak_circ_delta = running_circ
 
         def _sum(field):
-            return sum(s[field] for s in day_stats)
+            vals = [s[field] for s in day_stats if s[field] is not None]
+            return sum(vals) if vals else None
 
         def _avg_int(field):
             vals = [s[field] for s in day_stats if s[field] is not None]
@@ -676,8 +691,8 @@ async def scan_blocks(
                     savings_vault_count_incr=block_delta.savings_vault_count_incr,
                     savings_vault_count_decr=block_delta.savings_vault_count_decr,
                     discounted_savings_balance_delta=block_delta.discounted_savings_balance_delta,
-                    byc_deposited=block_delta.byc_deposited,
-                    byc_withdrawn=block_delta.byc_withdrawn,
+                    byc_deposited=safe_sqlite_int(block_delta.byc_deposited),
+                    byc_withdrawn=safe_sqlite_int(block_delta.byc_withdrawn),
                     interest_paid=block_delta.interest_paid,
                     approved_announcer_count_delta=block_delta.approved_announcer_count_delta,
                     treasury_coin_count_delta=block_delta.treasury_coin_count_delta,

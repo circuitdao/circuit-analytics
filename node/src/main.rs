@@ -45,7 +45,7 @@ use tokio::process::Command;
 
 type ClientResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-const MAX_PEERS: usize = 5;
+const MAX_PEERS: usize = 10;
 const MAX_CONCURRENT_PUZZLE_REQUESTS: usize = 30;
 const MAX_CONSECUTIVE_REJECTIONS: usize = 5;
 const MAX_CONCURRENT_HEADER_REQUESTS: usize = 30;
