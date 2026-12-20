@@ -1468,17 +1468,23 @@ async fn main() -> ClientResult<()> {
                 .status()
                 .await;
 
-            match result {
+            let delay = match result {
+                Ok(status) if status.success() => {
+                    eprintln!("Scanner completed successfully.");
+                    600
+                }
                 Ok(status) => {
-                    eprintln!("circuit-scan run exited: {status}");
+                    eprintln!("Scanner exited with error: {status}");
+                    5
                 }
                 Err(e) => {
                     eprintln!("Failed to start circuit-scan run: {e}");
+                    5
                 }
-            }
+            };
 
             eprintln!("Restarting circuit-scan run in 5 seconds...");
-            sleep(Duration::from_secs(5)).await;
+            sleep(Duration::from_secs(delay)).await;
         }
     });
 

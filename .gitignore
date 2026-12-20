@@ -17,4 +17,4 @@ pyvenv.cfg
 share/
 target/
 .Rhistory
-
+new_scanner/
