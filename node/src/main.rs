@@ -1483,7 +1483,7 @@ async fn main() -> ClientResult<()> {
                 }
             };
 
-            eprintln!("Restarting circuit-scan run in 5 seconds...");
+            eprintln!("Restarting circuit-scan run in {delay} seconds...");
             sleep(Duration::from_secs(delay)).await;
         }
     });
