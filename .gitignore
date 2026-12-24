@@ -6,3 +6,15 @@ __pycache__/
 dist/
 build/
 .venv/
+node/wallet.key
+node/wallet.crt
+node/target/*
+wallet.key
+wallet.crt
+lib/
+lib64
+pyvenv.cfg
+share/
+target/
+.Rhistory
+new_scanner/

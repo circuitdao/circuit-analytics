@@ -500,7 +500,7 @@ def get_governance_solution_info(
                 raise SpendError(
                     f"Cannot propose a bill if governance coin amount is not greater than proposal threshold ({new_coin_amount} <= {threshold_amount_to_propose})"
                 )
-            if (not (max_delta == 0 or statute_index <= 0)) and abs(new_statute_value - statute_value) >= max_delta:
+            if (not (max_delta == 0 or statute_index <= 0)) and abs(new_statute_value - statute_value.as_int()) >= max_delta:
                 raise SpendError(
                     f"Proposed value for Statute {StatutePosition(statute_index).name} must deviate from current value by less than max delta "
                     f"(abs({new_statute_value}-{statute_value}) < {max_delta})"

@@ -50,8 +50,22 @@ log = logging.getLogger(__name__)
 SECONDS_PER_DAY = 86400
 REORG_CHECK_DEPTH = 10
 REORG_SAFETY_BUFFER = 10
-BLOCKS_TO_FETCH = 200
-SPENDS_FETCH_CONCURRENCY = 20
+BLOCKS_TO_FETCH = 100
+SPENDS_FETCH_CONCURRENCY = 10
+
+MAX_SQLITE_INT = 2**63 - 1
+MIN_SQLITE_INT = -(2**63)
+
+def safe_sqlite_int(value):
+    if value is None:
+        return None
+
+    value = int(value)
+
+    if value > MAX_SQLITE_INT or value < MIN_SQLITE_INT:
+        return None
+
+    return value
 
 
 async def _fetch_block_spends(client: FullNodeRpcClient, header_hash: bytes32, sem: asyncio.Semaphore):
@@ -296,7 +310,8 @@ def _downsample_old_blockstats(conn: sqlite3.Connection, current_timestamp: int)
                 peak_circ_delta = running_circ
 
         def _sum(field):
-            return sum(s[field] for s in day_stats)
+            vals = [s[field] for s in day_stats if s[field] is not None]
+            return sum(vals) if vals else None
 
         def _avg_int(field):
             vals = [s[field] for s in day_stats if s[field] is not None]
@@ -385,7 +400,12 @@ async def scan_blocks(
     Returns:
         Dict with blocks_synced, blocks_with_ops, last_height, last_timestamp
     """
-    db_exists = Path(db_path).exists()
+    db_path = Path(db_path).expanduser()
+
+    db_exists = db_path.exists()
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
     conn = sqlite3.connect(db_path)
     create_tables(conn)
 
@@ -534,7 +554,8 @@ async def scan_blocks(
         retries = 3
         while retries:
             try:
-                block_records = await client.get_block_records(end_height, end_height + BLOCKS_TO_FETCH)
+                fetch_end = min(end_height + BLOCKS_TO_FETCH, current_height + 1)
+                block_records = await client.get_block_records(end_height, fetch_end)
                 break
             except asyncio.TimeoutError:
                 log.warning("Timeout fetching block records, retrying...")
@@ -675,8 +696,8 @@ async def scan_blocks(
                     savings_vault_count_incr=block_delta.savings_vault_count_incr,
                     savings_vault_count_decr=block_delta.savings_vault_count_decr,
                     discounted_savings_balance_delta=block_delta.discounted_savings_balance_delta,
-                    byc_deposited=block_delta.byc_deposited,
-                    byc_withdrawn=block_delta.byc_withdrawn,
+                    byc_deposited=safe_sqlite_int(block_delta.byc_deposited),
+                    byc_withdrawn=safe_sqlite_int(block_delta.byc_withdrawn),
                     interest_paid=block_delta.interest_paid,
                     approved_announcer_count_delta=block_delta.approved_announcer_count_delta,
                     treasury_coin_count_delta=block_delta.treasury_coin_count_delta,
@@ -719,6 +740,12 @@ async def scan_blocks(
 
         _downsample_old_blockstats(conn, current_timestamp)
         conn.commit()
+
+        print(
+            f"Scanned to block {new_last_height} "
+            f"({total_blocks_scanned} blocks scanned, "
+            f"{current_height - new_last_height} blocks left)"
+        )
 
         if new_last_height != -1 and new_last_height // 10000 > last_printed_milestone:
             last_printed_milestone = new_last_height // 10000
